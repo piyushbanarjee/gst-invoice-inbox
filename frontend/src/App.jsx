@@ -1,0 +1,461 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { apiJson, getStoredToken, setStoredToken } from './api.js';
+import ExportsView from './components/ExportsView.jsx';
+import LoginView from './components/LoginView.jsx';
+import ReviewView from './components/ReviewView.jsx';
+
+function formatMoney(val) {
+  if (val == null) return '-';
+  return `Rs. ${Number(val).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  const [clients, setClients] = useState([]);
+  const [clientId, setClientId] = useState(null);
+  const [financialYears, setFinancialYears] = useState([]);
+  const [fyId, setFyId] = useState(null);
+
+  const [tab, setTab] = useState('dashboard');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
+
+  const [summary, setSummary] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [banner, setBanner] = useState(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const onExpired = () => {
+      setUser(null);
+      setClients([]);
+      setClientId(null);
+      setFyId(null);
+      setSelectedInvoiceId(null);
+    };
+    window.addEventListener('gst-auth-expired', onExpired);
+    return () => window.removeEventListener('gst-auth-expired', onExpired);
+  }, []);
+
+  useEffect(() => {
+    if (!getStoredToken()) {
+      setAuthChecking(false);
+      return;
+    }
+    apiJson('/api/auth/me')
+      .then(setUser)
+      .catch(() => setStoredToken(null))
+      .finally(() => setAuthChecking(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    apiJson('/api/clients')
+      .then((list) => {
+        setClients(list);
+        if (list.length > 0) {
+          setClientId(list[0].id);
+        }
+      })
+      .catch((err) => setBanner({ type: 'error', text: err.message }));
+  }, [user]);
+
+  useEffect(() => {
+    if (!clientId) return;
+    apiJson(`/api/clients/${clientId}/financial-years`)
+      .then((list) => {
+        setFinancialYears(list);
+        setFyId(list.length > 0 ? list[0].id : null);
+      })
+      .catch((err) => setBanner({ type: 'error', text: err.message }));
+  }, [clientId]);
+
+  const refreshData = useCallback(async () => {
+    if (!clientId || !fyId) return;
+    try {
+      const qs = `client_id=${clientId}&financial_year_id=${fyId}`;
+      const docQs = statusFilter ? `${qs}&status=${statusFilter}` : qs;
+      const [sumData, docData] = await Promise.all([
+        apiJson(`/api/dashboard/summary?${qs}`),
+        apiJson(`/api/documents?${docQs}`),
+      ]);
+      setSummary(sumData);
+      setDocuments(docData);
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message });
+    }
+  }, [clientId, fyId, statusFilter]);
+
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
+
+  useEffect(() => {
+    if (tab !== 'audit' || !clientId) return;
+    apiJson(`/api/audit-logs?client_id=${clientId}`)
+      .then(setAuditLogs)
+      .catch((err) => setBanner({ type: 'error', text: err.message }));
+  }, [tab, clientId]);
+
+  async function handleUploadFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0 || !clientId || !fyId) return;
+    setUploading(true);
+    setBanner(null);
+    try {
+      if (files.length === 1) {
+        const fd = new FormData();
+        fd.append('file', files[0]);
+        fd.append('client_id', String(clientId));
+        fd.append('financial_year_id', String(fyId));
+        const res = await apiJson('/api/documents/upload', { method: 'POST', body: fd });
+        setBanner({
+          type: res.document.status === 'needs_review' ? 'warn' : 'ok',
+          text: `Uploaded ${res.document.original_filename} — status: ${res.document.status.replace('_', ' ')}.`,
+        });
+      } else {
+        const fd = new FormData();
+        for (const f of files) fd.append('files', f);
+        fd.append('client_id', String(clientId));
+        fd.append('financial_year_id', String(fyId));
+        const res = await apiJson('/api/documents/bulk-upload', { method: 'POST', body: fd });
+        const failNote =
+          res.failed.length > 0 ? ` (${res.failed.length} failed)` : '';
+        setBanner({
+          type: res.failed.length > 0 ? 'warn' : 'ok',
+          text: `Bulk upload complete: ${res.uploaded.length} processed${failNote}.`,
+        });
+      }
+      await refreshData();
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message || 'Upload failed.' });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  function handleLogout() {
+    setStoredToken(null);
+    setUser(null);
+    setClients([]);
+    setClientId(null);
+    setFyId(null);
+    setSelectedInvoiceId(null);
+    setTab('dashboard');
+  }
+
+  if (authChecking) {
+    return (
+      <div className="login-shell">
+        <span className="muted">Loading…</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView onLogin={setUser} />;
+  }
+
+  return (
+    <div>
+      <header className="topbar">
+        <div className="brand">
+          <span>GST Invoice Inbox</span>
+          <span className="brand-tag">{user.role.toUpperCase()}</span>
+        </div>
+
+        <div className="topbar-controls">
+          <select
+            aria-label="Select Client"
+            value={clientId ?? ''}
+            onChange={(e) => {
+              setClientId(Number(e.target.value));
+              setSelectedInvoiceId(null);
+            }}
+          >
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Select Financial Year"
+            value={fyId ?? ''}
+            onChange={(e) => setFyId(Number(e.target.value))}
+          >
+            {financialYears.map((fy) => (
+              <option key={fy.id} value={fy.id}>
+                FY {fy.label}
+              </option>
+            ))}
+          </select>
+
+          <span className="user-pill">{user.full_name}</span>
+          <button className="btn btn-ghost" onClick={handleLogout}>
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      <nav className="nav-bar">
+        <button
+          className={`nav-tab ${tab === 'dashboard' && !selectedInvoiceId ? 'active' : ''}`}
+          onClick={() => {
+            setSelectedInvoiceId(null);
+            setTab('dashboard');
+          }}
+        >
+          Dashboard &amp; Queue
+        </button>
+        <button
+          className={`nav-tab ${tab === 'exports' && !selectedInvoiceId ? 'active' : ''}`}
+          onClick={() => {
+            setSelectedInvoiceId(null);
+            setTab('exports');
+          }}
+        >
+          Exports &amp; Register
+        </button>
+        <button
+          className={`nav-tab ${tab === 'audit' && !selectedInvoiceId ? 'active' : ''}`}
+          onClick={() => {
+            setSelectedInvoiceId(null);
+            setTab('audit');
+          }}
+        >
+          Audit Log
+        </button>
+      </nav>
+
+      <main className="main-container">
+        {banner && (
+          <div className={`alert alert-${banner.type === 'warn' ? 'warn' : banner.type === 'ok' ? 'ok' : 'error'}`}>
+            {banner.text}
+          </div>
+        )}
+
+        {selectedInvoiceId ? (
+          <ReviewView
+            invoiceId={selectedInvoiceId}
+            onBack={() => {
+              setSelectedInvoiceId(null);
+              refreshData();
+            }}
+            onChanged={refreshData}
+          />
+        ) : tab === 'exports' ? (
+          <ExportsView clientId={clientId} financialYearId={fyId} />
+        ) : tab === 'audit' ? (
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Client Audit Log</h3>
+            {auditLogs.length === 0 ? (
+              <p className="muted">No audit entries found.</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>User</th>
+                    <th>Invoice ID</th>
+                    <th>Action</th>
+                    <th>Field</th>
+                    <th>Old Value</th>
+                    <th>New Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {new Date(log.timestamp).toLocaleString()}
+                      </td>
+                      <td>{log.user_name || '-'}</td>
+                      <td>{log.invoice_id || '-'}</td>
+                      <td>{log.action}</td>
+                      <td>{log.field_name || '-'}</td>
+                      <td>{log.old_value ?? '—'}</td>
+                      <td>{log.new_value ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
+          <div>
+            <div className="stats-grid">
+              <button
+                className="stat-card"
+                onClick={() => setStatusFilter('')}
+              >
+                <div className="stat-label">Total</div>
+                <div className="stat-value">{summary?.total ?? 0}</div>
+              </button>
+              <button
+                className="stat-card needs-review"
+                onClick={() => setStatusFilter('needs_review')}
+              >
+                <div className="stat-label">Needs Review</div>
+                <div className="stat-value">{summary?.needs_review ?? 0}</div>
+              </button>
+              <button
+                className="stat-card extracted"
+                onClick={() => setStatusFilter('extracted')}
+              >
+                <div className="stat-label">Extracted</div>
+                <div className="stat-value">{summary?.extracted ?? 0}</div>
+              </button>
+              <button
+                className="stat-card approved"
+                onClick={() => setStatusFilter('approved')}
+              >
+                <div className="stat-label">Approved</div>
+                <div className="stat-value">{summary?.approved ?? 0}</div>
+              </button>
+              <button
+                className="stat-card rejected"
+                onClick={() => setStatusFilter('rejected')}
+              >
+                <div className="stat-label">Rejected</div>
+                <div className="stat-value">{summary?.rejected ?? 0}</div>
+              </button>
+            </div>
+
+            <div
+              className={`dropzone ${dragging ? 'dragging' : ''}`}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                handleUploadFiles(e.dataTransfer.files);
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg"
+                style={{ display: 'none' }}
+                onChange={(e) => handleUploadFiles(e.target.files)}
+              />
+              {uploading ? (
+                <strong>Extracting &amp; validating uploaded invoice(s)…</strong>
+              ) : (
+                <>
+                  <strong>Drop PDF or PNG invoices here</strong> or click to browse (single or bulk multi-file upload)
+                </>
+              )}
+            </div>
+
+            <div className="card">
+              <div className="toolbar">
+                <h3 style={{ margin: 0 }}>
+                  Review Queue {statusFilter ? `(${statusFilter.replace('_', ' ')})` : ''}
+                </h3>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select
+                    aria-label="Filter by status"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="needs_review">Needs Review</option>
+                    <option value="extracted">Extracted</option>
+                    <option value="approved">Approved</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="queued">Queued</option>
+                  </select>
+                  <button className="btn" onClick={refreshData}>
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {documents.length === 0 ? (
+                <p className="muted">No invoices match the current filter.</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>File</th>
+                      <th>Supplier</th>
+                      <th>Invoice No.</th>
+                      <th>Date</th>
+                      <th className="num">Total</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Issues</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {documents.map((doc) => (
+                      <tr key={doc.id}>
+                        <td>{doc.original_filename}</td>
+                        <td>{doc.supplier_name || '-'}</td>
+                        <td>{doc.invoice_number || '-'}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{doc.invoice_date || '-'}</td>
+                        <td className="num">{formatMoney(doc.total_amount)}</td>
+                        <td className="muted">{doc.extraction_method || '-'}</td>
+                        <td>
+                          <span className={`badge badge-${doc.status}`}>
+                            {doc.status.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td>
+                          {doc.error_count > 0 ? (
+                            <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                              {doc.error_count} error(s)
+                            </span>
+                          ) : doc.warning_count > 0 ? (
+                            <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
+                              {doc.warning_count} warn
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--ok)' }}>Clean</span>
+                          )}
+                        </td>
+                        <td>
+                          {doc.invoice_id && (
+                            <button
+                              className="btn"
+                              onClick={() => setSelectedInvoiceId(doc.invoice_id)}
+                            >
+                              Review
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

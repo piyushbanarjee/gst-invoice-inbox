@@ -1,0 +1,137 @@
+# GST Invoice Inbox
+
+Multi-client GST invoice intake, extraction, deterministic validation, side-by-side human review, audit logging, and Tally/CSV exports for CA firms.
+
+- **Backend:** Python 3.13, FastAPI, SQLModel/SQLite, PyMuPDF, Pillow + Tesseract OCR (`uv`)
+- **Frontend:** React 19 + Vite (served via `nginx` in Docker)
+- **Zero paid API keys required** (optional local Ollama hook supported)
+
+---
+
+## Install (under 15 minutes)
+
+### Option A: One-command Docker (recommended)
+
+Requires Docker + Docker Compose.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+- Web UI: `http://localhost:3000`
+- API & docs: `http://localhost:8000/docs`
+- Health check: `http://localhost:8000/health`
+
+On first boot, the database is automatically created and seeded with demo users, two clients (`FY 2026-27`), and 12 sample invoices (covering clean PDFs/PNGs and all 5 planted GST error types).
+
+### Option B: Local development (`uv` + `npm`)
+
+Requires Python 3.13, [`uv`](https://docs.astral.sh/uv/), Node 20+, and `tesseract-ocr`.
+
+```bash
+# Terminal 1 — Backend
+uv --directory backend sync
+uv --directory backend run uvicorn app.main:app --reload --port 8000
+
+# Terminal 2 — Frontend
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Open `http://localhost:5173` (Vite proxies `/api` requests to `http://localhost:8000`).
+
+---
+
+## Demo Credentials
+
+| Role | Email | Password | Access Scope |
+| --- | --- | --- | --- |
+| Admin | `admin@ca-firm.local` | `admin123` | All clients (Client A & Client B) |
+| Staff A | `staff.a@ca-firm.local` | `staff123` | **Client A - Sharma Associates** only |
+| Staff B | `staff.b@ca-firm.local` | `staff123` | **Client B - Verma Retail** only |
+
+Staff accounts trying to access another client's invoices, files, dashboard, audit logs, or exports receive `403 Forbidden`.
+
+---
+
+## Configure
+
+All settings are environment variables (see [.env.example](.env.example)):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `JWT_SECRET` | dev fallback | Signing key for JWT bearer tokens (override in production) |
+| `SEED_ON_STARTUP` | `true` | Seeds demo data on startup only when the `user` table is empty |
+| `CORS_ORIGINS` | `http://localhost:3000,...` | Allowed browser origins (comma-separated) |
+| `DATABASE_URL` | `sqlite:///./gst_inbox.db` | SQLite/DB connection string |
+| `UPLOAD_DIR` | `./uploads` | Directory where UUID-named invoice files are persisted |
+| `OLLAMA_BASE_URL` | *(empty)* | Optional local Ollama base URL (e.g. `http://host.docker.internal:11434`) |
+| `OLLAMA_MODEL` | *(empty)* | Optional Ollama model name (falls back to regex parser if unreachable) |
+| `WATCH_FOLDER_ENABLED` | `false` | Enables background folder polling auto-ingestor |
+| `WATCH_FOLDER_PATH` | `/data/watch_inbox` | Folder monitored for new `.pdf`/`.png`/`.jpg`/`.jpeg` files |
+| `WATCH_FOLDER_INTERVAL_SECONDS` | `5` | Poll interval in seconds |
+| `WATCH_FOLDER_CLIENT_ID` | *(first client)* | Target client ID for auto-ingested files |
+| `WATCH_FOLDER_FY_ID` | *(latest FY)* | Target financial year ID for auto-ingested files |
+
+Processed watched-folder files are moved to `<watch_folder>/processed/` (failures move to `failed/`) so they are never re-ingested.
+
+---
+
+## Use
+
+1. **Sign in** with any demo account above (the login screen includes click-to-fill shortcuts).
+2. **Select Client & Financial Year** in the top bar.
+3. **Upload** single or multiple PDF/PNG invoices via the drag-and-drop zone (`POST /api/documents/upload` or `POST /api/documents/bulk-upload`).
+4. **Review & Fix:** Open any invoice from the queue for a split-pane view:
+   - Left: authenticated original PDF or PNG preview.
+   - Right: plain-English GST validation banners, editable fields (`Save & Re-validate` logs every changed field to `AuditLog` and re-runs all 7 rules), `Approve` / `Reject`, Line Items, and inline Audit Trail.
+5. **Verify Client Isolation:** Sign in as `staff.a@ca-firm.local` — only Client A appears, and direct API calls for Client B return `403`.
+6. **Export (Approved Invoices Only):** Open **Exports & Register** to download:
+   - Approved invoices **CSV** (`/api/exports/csv`)
+   - **Tally XML** purchase vouchers (`/api/exports/tally-xml`)
+   - **Monthly Purchase Register** JSON & CSV (`/api/exports/monthly-register`)
+
+---
+
+## Benchmark Accuracy (150 Synthetic Invoices)
+
+Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py` (full report in [reports/extraction_accuracy.md](reports/extraction_accuracy.md) and [reports/extraction_accuracy.json](reports/extraction_accuracy.json)):
+
+- **PDFs (100):** `100.0%` across all 12 extracted fields.
+- **PNGs (50, tilted/noisy/blurred OCR):** `100.0%` on `invoice_date`, `taxable_value`, `round_off`, `total_amount`; `98.0%` on `invoice_number`, `place_of_supply`, `cgst_amount`, `sgst_amount`; `92.0%` on `buyer_gstin` & `igst_amount`; `84.0%` on `supplier_gstin`; `48.0%` on `line_count`.
+- **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5), and `DUPLICATE_INVOICE` (5/5).
+
+### Run Tests
+
+```bash
+uv --directory backend run pytest -v
+```
+
+---
+
+## Troubleshoot
+
+- **Tesseract not found (local dev):** Install via `sudo apt install tesseract-ocr` (Debian/Ubuntu) or `brew install tesseract` (macOS).
+- **Port `3000` or `8000` already in use:** Stop the conflicting process or change the host port mapping in `docker-compose.yml`.
+- **PDF preview blank in browser:** Ensure requests hit `/api/documents/{id}/file` through the same origin (Vite proxy in dev, nginx in Docker).
+- **Reset demo data:** Remove `backend/gst_inbox.db` (or the Docker `gst_data` volume) and restart — seeding re-runs automatically when the DB is empty.
+- **Ollama unreachable:** Extraction logs a warning and falls back to the deterministic parser automatically.
+
+---
+
+## Uninstall
+
+### Docker
+
+```bash
+docker compose down -v
+```
+
+### Local
+
+Delete the generated database, uploads, virtual environment, and frontend dependencies:
+
+```bash
+rm -rf backend/gst_inbox.db backend/.venv uploads/* frontend/node_modules frontend/dist
+```

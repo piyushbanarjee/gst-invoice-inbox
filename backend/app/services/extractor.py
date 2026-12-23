@@ -1,0 +1,464 @@
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import io
+import json
+import logging
+import os
+from pathlib import Path
+import re
+from typing import Optional
+
+import httpx
+from PIL import Image, ImageEnhance, ImageOps
+import pymupdf
+import pytesseract
+
+from app.schemas.invoice import ExtractedInvoice, ExtractedLineItem, ExtractionMethod
+
+logger = logging.getLogger(__name__)
+
+MIN_PDF_TEXT_CHARS = 40
+OCR_CONFIG = "--psm 4"
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+
+_MONEY_TOKEN = r"-?\d[\d,]*(?:\.\d{1,2})?"
+_INLINE_AMOUNT_RE = re.compile(
+    rf"(?:Rs[.,]?\s*|INR\s*)?({_MONEY_TOKEN})", re.IGNORECASE
+)
+_STANDALONE_AMOUNT_RE = re.compile(
+    rf"^\s*\|?\s*(?:Rs[.,]?\s*|INR\s*)?({_MONEY_TOKEN})\s*\|?\s*$",
+    re.IGNORECASE,
+)
+_INVOICE_NO_RE = re.compile(
+    r"Invoice\s*(?:No|Number)\.?\s*[:\-]\s*([A-Z0-9][A-Z0-9&/\-]*)",
+    re.IGNORECASE,
+)
+_INVOICE_DATE_RE = re.compile(
+    r"Invoice\s*Date\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{2}[/\-]\d{2}[/\-]\d{4})",
+    re.IGNORECASE,
+)
+_POS_RE = re.compile(
+    r"Place\s+of\s+Supply\s*[:\-]\s*([^\n|]+)", re.IGNORECASE
+)
+_LABELED_GSTIN_RE = re.compile(
+    r"GSTIN\s*[:\-]?\s*([0-9A-Z]{15,16})\b", re.IGNORECASE
+)
+_ANY_GSTIN_RE = re.compile(
+    r"\b(\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z])\b", re.IGNORECASE
+)
+_FOR_SIG_RE = re.compile(
+    r"\bFor\s+([^\n|]+?)(?:\s{2,}|\s*\|\s*)Authori[sz]ed\s+Signatory",
+    re.IGNORECASE,
+)
+_OCR_LINE_ITEM_RE = re.compile(
+    r"^\s*\|?\s*(?:(\d{1,2})\.?[\s|]+)?"
+    r"([A-Za-z][^\n|]*?)\s*\|?\s+"
+    r"(\d{4,8})\s*\|?\s+"
+    r"(\d+(?:\.\d{1,2})?)\s*\|?\s+"
+    r"([\d,]+\.\d{2})\s*\|?\s+"
+    r"([\d,]+\.\d{2})\s*\|?\s+"
+    r"(\d{1,2}(?:\.\d{1,2})?)\s*%\s*\|?\s+"
+    r"([\d,]+\.\d{2})\s*\|?\s*$"
+)
+_HEADER_STOP_WORDS = (
+    "terms & declaration",
+    "terms and declaration",
+    "declaration:",
+    "taxable value",
+)
+_SUMMARY_LABELS: list[tuple[str, str]] = [
+    ("taxable_value", r"Taxable\s*Value"),
+    ("cgst_amount", r"\bCGST\b"),
+    ("sgst_amount", r"\bSGST\b"),
+    ("igst_amount", r"(?:\bIGST\b|[\\|1lI]G[Ss][Tt]\b)"),
+    ("round_off", r"Round\s*Off"),
+    ("total_amount", r"Total\s*Amount"),
+]
+
+
+def _normalize_ocr_gstin(raw: str) -> str:
+    """Fix common Tesseract confusion in GSTIN digit slots without altering check digit."""
+    token = raw.strip().upper()
+    if len(token) == 16 and token.startswith(("0O", "O0", "00")):
+        token = "0" + token[2:]
+    if len(token) != 15:
+        return token
+    chars = list(token)
+    for idx in (0, 1, 7, 8, 9, 10):
+        if chars[idx] == "O":
+            chars[idx] = "0"
+    return "".join(chars)
+
+
+def _extract_igst_between_sgst_and_roundoff(lines: list[str]) -> Decimal:
+    """Fallback when OCR severely mangles the 'IGST' label (e.g. 'lest')."""
+    sgst_idx: Optional[int] = None
+    round_idx: Optional[int] = None
+    for idx, line in enumerate(lines):
+        if sgst_idx is None and re.search(r"\bSGST\b", line, re.IGNORECASE):
+            sgst_idx = idx
+        elif sgst_idx is not None and re.search(r"Round\s*Off", line, re.IGNORECASE):
+            round_idx = idx
+            break
+    if sgst_idx is not None and round_idx is not None and round_idx - sgst_idx <= 3:
+        for mid in range(sgst_idx + 1, round_idx):
+            m = re.search(r"Rs[.,]?\s*(" + _MONEY_TOKEN + r")", lines[mid], re.IGNORECASE)
+            if m:
+                return _to_decimal(m.group(1))
+    return Decimal("0.00")
+
+
+def _q2(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _to_decimal(raw: str) -> Decimal:
+    cleaned = raw.strip().replace(",", "").replace(" ", "").rstrip("|")
+    try:
+        return _q2(Decimal(cleaned))
+    except InvalidOperation:
+        return Decimal("0.00")
+
+
+def _parse_date(raw: str) -> Optional[date]:
+    raw = raw.strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(raw, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _preprocess_image_for_ocr(image: Image.Image) -> Image.Image:
+    img = ImageOps.exif_transpose(image)
+    gray = ImageOps.grayscale(img)
+    if gray.width < 1000:
+        scale = 1240 / max(gray.width, 1)
+        gray = gray.resize(
+            (int(gray.width * scale), int(gray.height * scale)),
+            resample=Image.Resampling.BICUBIC,
+        )
+    return ImageEnhance.Contrast(gray).enhance(1.4)
+
+
+def _ocr_image(image: Image.Image) -> str:
+    processed = _preprocess_image_for_ocr(image)
+    return pytesseract.image_to_string(processed, config=OCR_CONFIG)
+
+
+def _extract_raw_text(
+    file_path: Path, mime_type: Optional[str] = None
+) -> tuple[str, ExtractionMethod]:
+    suffix = file_path.suffix.lower()
+    is_pdf = suffix == ".pdf" or mime_type == "application/pdf"
+
+    if is_pdf:
+        with pymupdf.open(file_path) as doc:
+            text_parts = [page.get_text("text") for page in doc]
+            combined = "\n".join(text_parts).strip()
+            if len(combined) >= MIN_PDF_TEXT_CHARS:
+                return combined, "pdf_text"
+
+            # Scanned PDF fallback: rasterize pages and run Tesseract OCR
+            ocr_parts: list[str] = []
+            for page in doc:
+                pixmap = page.get_pixmap(dpi=250)
+                page_img = Image.open(io.BytesIO(pixmap.tobytes("png")))
+                ocr_parts.append(_ocr_image(page_img))
+            return "\n".join(ocr_parts).strip(), "tesseract_ocr"
+
+    if suffix in IMAGE_EXTENSIONS or (mime_type and mime_type.startswith("image/")):
+        with Image.open(file_path) as img:
+            return _ocr_image(img).strip(), "tesseract_ocr"
+
+    raise ValueError(f"Unsupported file type for extraction: {file_path.name}")
+
+
+def _extract_summary_amount(lines: list[str], label_pattern: str) -> Decimal:
+    regex = re.compile(label_pattern, re.IGNORECASE)
+    for idx, line in enumerate(lines):
+        match = regex.search(line)
+        if not match:
+            continue
+        remainder = line[match.end() :]
+        # Same-line format (common in OCR and single-line tables)
+        amt_match = _INLINE_AMOUNT_RE.search(remainder)
+        if amt_match:
+            return _to_decimal(amt_match.group(1))
+        # Stacked-line format (common in PyMuPDF extraction)
+        for next_idx in range(idx + 1, min(idx + 4, len(lines))):
+            next_line = lines[next_idx].strip()
+            if not next_line:
+                continue
+            standalone = _STANDALONE_AMOUNT_RE.match(next_line)
+            if standalone:
+                return _to_decimal(standalone.group(1))
+            break
+    return Decimal("0.00")
+
+
+def _extract_supplier_and_buyer_names(
+    lines: list[str],
+) -> tuple[Optional[str], Optional[str]]:
+    supplier_name: Optional[str] = None
+    buyer_name: Optional[str] = None
+
+    full_text = "\n".join(lines)
+    sig_match = _FOR_SIG_RE.search(full_text)
+    if sig_match:
+        supplier_name = sig_match.group(1).strip(" |")
+
+    # Stacked PDF layout: "SUPPLIER (FROM)" / "BILL TO (BUYER)" followed by names
+    for idx, line in enumerate(lines):
+        if "SUPPLIER" in line.upper() and idx + 2 < len(lines):
+            # Look past "BILL TO (BUYER)" if it appears on the very next line
+            cursor = idx + 1
+            if "BILL TO" in lines[cursor].upper():
+                cursor += 1
+            if supplier_name is None and lines[cursor].strip():
+                supplier_name = lines[cursor].strip()
+            # Buyer name typically appears right after the supplier's State Code line
+            for scan in range(cursor, min(cursor + 12, len(lines))):
+                if lines[scan].strip().lower().startswith("state code"):
+                    if scan + 1 < len(lines) and buyer_name is None:
+                        candidate = lines[scan + 1].strip()
+                        if candidate and not candidate.startswith("#"):
+                            buyer_name = candidate
+                    break
+            break
+
+    return supplier_name, buyer_name
+
+
+def _parse_ocr_line_items(lines: list[str]) -> list[ExtractedLineItem]:
+    items: list[ExtractedLineItem] = []
+    for line in lines:
+        m = _OCR_LINE_ITEM_RE.match(line)
+        if not m:
+            continue
+        desc = m.group(2).strip(" |")
+        hsn = m.group(3).strip()
+        items.append(
+            ExtractedLineItem(
+                description=desc,
+                hsn_sac=hsn,
+                quantity=_to_decimal(m.group(4)),
+                unit_price=_to_decimal(m.group(5)),
+                taxable_amount=_to_decimal(m.group(6)),
+                gst_rate=_to_decimal(m.group(7)),
+                line_total=_to_decimal(m.group(8)),
+            )
+        )
+    return items
+
+
+def _parse_stacked_pdf_line_items(lines: list[str]) -> list[ExtractedLineItem]:
+    # Locate the table header end ("Total (Rs.)")
+    start_idx: Optional[int] = None
+    for idx, line in enumerate(lines):
+        if line.strip().lower().startswith("total (rs"):
+            start_idx = idx + 1
+            break
+    if start_idx is None:
+        return []
+
+    block: list[str] = []
+    for line in lines[start_idx:]:
+        lowered = line.strip().lower()
+        if any(lowered.startswith(stop) for stop in _HEADER_STOP_WORDS):
+            break
+        if line.strip():
+            block.append(line.strip())
+
+    items: list[ExtractedLineItem] = []
+    idx = 0
+    while idx < len(block):
+        if not re.fullmatch(r"\d{1,2}", block[idx]):
+            idx += 1
+            continue
+        idx += 1
+        desc_parts: list[str] = []
+        while idx < len(block) and not re.fullmatch(r"\d{4,8}", block[idx]):
+            desc_parts.append(block[idx])
+            idx += 1
+        if idx + 5 >= len(block):
+            break
+        hsn = block[idx]
+        qty_raw = block[idx + 1]
+        rate_raw = block[idx + 2]
+        taxable_raw = block[idx + 3]
+        gst_raw = block[idx + 4].rstrip("%").strip()
+        total_raw = block[idx + 5]
+        idx += 6
+        items.append(
+            ExtractedLineItem(
+                description=" ".join(desc_parts).strip(),
+                hsn_sac=hsn,
+                quantity=_to_decimal(qty_raw),
+                unit_price=_to_decimal(rate_raw),
+                taxable_amount=_to_decimal(taxable_raw),
+                gst_rate=_to_decimal(gst_raw),
+                line_total=_to_decimal(total_raw),
+            )
+        )
+    return items
+
+
+def parse_invoice_text(
+    raw_text: str, extraction_method: ExtractionMethod
+) -> ExtractedInvoice:
+    lines = [line.rstrip() for line in raw_text.splitlines() if line.strip()]
+    warnings: list[str] = []
+
+    inv_no_match = _INVOICE_NO_RE.search(raw_text)
+    invoice_number = inv_no_match.group(1).strip() if inv_no_match else None
+    if invoice_number is None:
+        warnings.append("Could not detect invoice number.")
+
+    date_match = _INVOICE_DATE_RE.search(raw_text)
+    invoice_date = _parse_date(date_match.group(1)) if date_match else None
+    if invoice_date is None:
+        warnings.append("Could not detect invoice date.")
+
+    pos_match = _POS_RE.search(raw_text)
+    place_of_supply = pos_match.group(1).strip(" |") if pos_match else None
+
+    gstins = [m.upper() for m in _LABELED_GSTIN_RE.findall(raw_text)]
+    if extraction_method == "tesseract_ocr":
+        gstins = [_normalize_ocr_gstin(g) for g in gstins]
+    if not gstins:
+        gstins = [m.upper() for m in _ANY_GSTIN_RE.findall(raw_text)]
+    # When OCR reads the right column ("BILL TO") before the left ("SUPPLIER"), swap GSTIN order
+    upper_text = raw_text.upper()
+    bill_idx = upper_text.find("BILL TO")
+    sup_idx = upper_text.find("SUPPLIER")
+    if len(gstins) >= 2 and 0 <= bill_idx < sup_idx:
+        gstins[0], gstins[1] = gstins[1], gstins[0]
+    supplier_gstin = gstins[0] if len(gstins) >= 1 else None
+    buyer_gstin = gstins[1] if len(gstins) >= 2 else None
+
+    supplier_name, buyer_name = _extract_supplier_and_buyer_names(lines)
+
+    amounts = {
+        field: _extract_summary_amount(lines, pattern)
+        for field, pattern in _SUMMARY_LABELS
+    }
+    if (
+        extraction_method == "tesseract_ocr"
+        and amounts["igst_amount"] == Decimal("0.00")
+        and amounts["cgst_amount"] == Decimal("0.00")
+        and amounts["sgst_amount"] == Decimal("0.00")
+    ):
+        amounts["igst_amount"] = _extract_igst_between_sgst_and_roundoff(lines)
+
+    if extraction_method == "pdf_text":
+        line_items = _parse_stacked_pdf_line_items(lines)
+        if not line_items:
+            line_items = _parse_ocr_line_items(lines)
+    else:
+        line_items = _parse_ocr_line_items(lines)
+        if not line_items:
+            line_items = _parse_stacked_pdf_line_items(lines)
+
+    if not line_items:
+        warnings.append("No line items could be parsed from invoice text.")
+
+    return ExtractedInvoice(
+        supplier_name=supplier_name,
+        supplier_gstin=supplier_gstin,
+        buyer_name=buyer_name,
+        buyer_gstin=buyer_gstin,
+        invoice_number=invoice_number,
+        invoice_date=invoice_date,
+        place_of_supply=place_of_supply,
+        taxable_value=amounts["taxable_value"],
+        cgst_amount=amounts["cgst_amount"],
+        sgst_amount=amounts["sgst_amount"],
+        igst_amount=amounts["igst_amount"],
+        round_off=amounts["round_off"],
+        total_amount=amounts["total_amount"],
+        line_items=line_items,
+        extraction_method=extraction_method,
+        raw_text=raw_text,
+        warnings=warnings,
+    )
+
+
+def _extract_with_ollama(
+    raw_text: str, extraction_method: ExtractionMethod
+) -> Optional[ExtractedInvoice]:
+    """Optional structured extraction hook via local Ollama server."""
+    base_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
+    model = os.getenv("OLLAMA_MODEL", "").strip()
+    if not base_url or not model:
+        return None
+
+    schema_hint = {
+        "supplier_name": "string or null",
+        "supplier_gstin": "15-char string or null",
+        "buyer_name": "string or null",
+        "buyer_gstin": "15-char string or null",
+        "invoice_number": "string or null",
+        "invoice_date": "YYYY-MM-DD or null",
+        "place_of_supply": "string like 27-Maharashtra or null",
+        "taxable_value": "decimal string",
+        "cgst_amount": "decimal string",
+        "sgst_amount": "decimal string",
+        "igst_amount": "decimal string",
+        "round_off": "decimal string",
+        "total_amount": "decimal string",
+        "line_items": [
+            {
+                "description": "string",
+                "hsn_sac": "string or null",
+                "quantity": "decimal string",
+                "unit_price": "decimal string",
+                "taxable_amount": "decimal string",
+                "gst_rate": "decimal string",
+                "line_total": "decimal string",
+            }
+        ],
+    }
+    prompt = (
+        "Extract Indian GST invoice fields as strict JSON matching this schema:\n"
+        f"{json.dumps(schema_hint)}\n\n"
+        "Return only valid JSON.\n\n"
+        f"INVOICE TEXT:\n{raw_text}"
+    )
+    try:
+        resp = httpx.post(
+            f"{base_url}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False,
+            },
+            timeout=15.0,
+        )
+        resp.raise_for_status()
+        payload = json.loads(resp.json().get("response", "{}"))
+        payload["extraction_method"] = extraction_method
+        payload["raw_text"] = raw_text
+        payload["llm_provider"] = f"ollama:{model}"
+        return ExtractedInvoice.model_validate(payload)
+    except Exception as exc:
+        logger.warning("Ollama extraction unavailable, falling back to regex: %s", exc)
+        return None
+
+
+def extract(
+    file_path: Path | str,
+    mime_type: Optional[str] = None,
+    use_llm: bool = True,
+) -> ExtractedInvoice:
+    path = Path(file_path)
+    raw_text, method = _extract_raw_text(path, mime_type=mime_type)
+
+    if use_llm:
+        llm_result = _extract_with_ollama(raw_text, method)
+        if llm_result is not None:
+            return llm_result
+
+    return parse_invoice_text(raw_text, method)
