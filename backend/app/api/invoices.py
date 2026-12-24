@@ -178,6 +178,13 @@ def update_invoice(
         old_snapshot = [item_values(li) for li in existing_items]
         new_snapshot = [item_values(li) for li in payload.line_items]
         if old_snapshot != new_snapshot:
+            item_diffs = [
+                {"index": idx, "old": old, "new": new}
+                for idx, (old, new) in enumerate(zip(old_snapshot, new_snapshot))
+                if old != new
+            ]
+            if len(old_snapshot) != len(new_snapshot):
+                item_diffs.append({"index": "length", "old": len(old_snapshot), "new": len(new_snapshot)})
             session.exec(
                 delete(LineItem).where(LineItem.invoice_id == invoice.id)  # type: ignore[arg-type]
             )
@@ -201,8 +208,8 @@ def update_invoice(
                     user_id=current_user.id,
                     action="line_items_updated",
                     field_name="line_items",
-                    old_value=json.dumps(old_snapshot, separators=(",", ":")),
-                    new_value=json.dumps(new_snapshot, separators=(",", ":")),
+                    old_value=json.dumps([diff["old"] for diff in item_diffs], separators=(",", ":")),
+                    new_value=json.dumps([diff["new"] for diff in item_diffs], separators=(",", ":")),
                 )
             )
             changes_made = True

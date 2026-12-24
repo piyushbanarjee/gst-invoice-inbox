@@ -384,7 +384,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                           <td>
                             <input
                               type="text"
-                              required disabled={isReviewed}
+                              required
                               value={li.description}
                               disabled={isReviewed} onChange={(e) => updateItemRow(idx, 'description', e.target.value)}
                               style={{ width: '100%', minWidth: 120, padding: '4px 6px' }}
@@ -442,7 +442,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <input
                               type="number"
                               step="0.01"
-                              required
+                              required disabled={isReviewed}
                               value={li.line_total}
                               onChange={(e) => updateItemRow(idx, 'line_total', e.target.value)}
                               style={{ width: 84, padding: '4px 6px', textAlign: 'right' }}

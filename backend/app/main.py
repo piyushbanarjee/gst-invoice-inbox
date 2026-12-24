@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager, suppress
+import logging
 import os
 
 from fastapi import FastAPI
@@ -9,9 +10,13 @@ from app.db.seed import seed_database
 from app.db.session import create_db_and_tables
 from app.services.watcher import start_watcher_if_enabled
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if os.getenv("JWT_SECRET", "dev-only-gst-inbox-secret-change-in-production") == "dev-only-gst-inbox-secret-change-in-production" and os.getenv("SEED_ON_STARTUP", "true").lower() == "false":
+        logger.warning("JWT_SECRET is using the default development secret while SEED_ON_STARTUP=false.")
     create_db_and_tables()
     documents.get_upload_dir()
     if os.getenv("SEED_ON_STARTUP", "true").lower() != "false":

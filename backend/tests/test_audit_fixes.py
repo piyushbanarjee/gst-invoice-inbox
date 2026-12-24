@@ -14,7 +14,7 @@ from sqlmodel import Session, SQLModel, select
 from app.db.seed import CLIENT_A_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
-from app.models.entities import Client, DocumentStatus, FinancialYear, Invoice, LineItem
+from app.models.entities import AuditLog, Client, Document, DocumentStatus, FinancialYear, Invoice, LineItem, User
 from app.services import extractor, gst_validator
 from app.services.exporter import build_tally_xml
 
@@ -324,3 +324,61 @@ def test_tally_xml_balances_to_zero_and_excludes_duplicates() -> None:
     assert len(vouchers) == 1
     amounts = [Decimal(e.findtext("AMOUNT")) for e in vouchers[0].findall("ALLLEDGERENTRIES.LIST")]
     assert sum(amounts, Decimal("0.00")) == Decimal("0.00")
+
+
+def test_grand_total_and_line_header_reconciliation() -> None:
+    inv, items, client, fy = _make_base_invoice(total_amount=Decimal("1180.90"))
+    rules = {r.rule_code: r for r in gst_validator.validate_invoice(inv, items, client=client, financial_year=fy)}
+    assert not rules["GRAND_TOTAL"].passed
+    inv, items, client, fy = _make_base_invoice(taxable_value=Decimal("900.00"))
+    rules = {r.rule_code: r for r in gst_validator.validate_invoice(inv, items, client=client, financial_year=fy)}
+    assert not rules["LINE_TO_HEADER_TAX"].passed
+
+
+def test_normalized_duplicate_invoice_detection(api_env: dict) -> None:
+    session: Session = api_env["session"]
+    doc = Document(client_id=api_env["client_a_id"], financial_year_id=api_env["fy_a_id"], original_filename="dup.pdf", stored_filename="dup-test.pdf", mime_type="application/pdf", file_size_bytes=5, uploaded_by=1)
+    session.add(doc); session.flush()
+    inv, _items, _client, _fy = _make_base_invoice(invoice_number="INV 001", client_id=doc.client_id, financial_year_id=doc.financial_year_id, document_id=doc.id)
+    inv.id = None
+    session.add(inv)
+    session.flush()
+    other_doc = Document(client_id=doc.client_id, financial_year_id=doc.financial_year_id, original_filename="dup2.pdf", stored_filename="dup-test2.pdf", mime_type="application/pdf", file_size_bytes=5, uploaded_by=1)
+    session.add(other_doc); session.flush()
+    candidate = inv.model_copy(update={"id": None, "document_id": other_doc.id, "invoice_number": "inv-001"})
+    rule = next(r for r in gst_validator.validate_invoice(candidate, [], session=session) if r.rule_code == "DUPLICATE_INVOICE")
+    assert not rule.passed
+
+
+def test_reviewed_invoice_requires_reopen_and_logs_reason(api_env: dict) -> None:
+    session: Session = api_env["session"]
+    user = session.exec(select(User).where(User.email == "staff.a@ca-firm.local")).one()
+    doc = Document(client_id=api_env["client_a_id"], financial_year_id=api_env["fy_a_id"], original_filename="locked.pdf", stored_filename="locked-test.pdf", mime_type="application/pdf", file_size_bytes=5, status=DocumentStatus.APPROVED, uploaded_by=user.id)
+    session.add(doc); session.flush()
+    inv, _, _, _ = _make_base_invoice(id=None, document_id=doc.id, client_id=doc.client_id, financial_year_id=doc.financial_year_id)
+    session.add(inv); session.commit(); session.refresh(inv)
+    hdr = _login(api_env["tc"], user.email, "staff123")
+    tc: TestClient = api_env["tc"]
+    assert tc.patch(f"/api/invoices/{inv.id}", headers=hdr, json={"supplier_name": "Changed"}).status_code == 409
+    reopened = tc.post(f"/api/invoices/{inv.id}/reopen", headers=hdr, json={"reason": "Correct supplier details"})
+    assert reopened.status_code == 200
+    assert any(log["action"] == "invoice_reopened" and "Correct supplier details" in (log["new_value"] or "") for log in reopened.json()["audit_logs"])
+    assert tc.patch(f"/api/invoices/{inv.id}", headers=hdr, json={"supplier_name": "Changed"}).status_code == 200
+
+
+def test_fake_pdf_rejected_and_admin_can_deactivate_user(api_env: dict) -> None:
+    tc: TestClient = api_env["tc"]
+    admin_hdr = _login(tc, "admin@ca-firm.local", "admin123")
+    staff_hdr = _login(tc, "staff.a@ca-firm.local", "staff123")
+    invalid = tc.post("/api/documents/upload", headers=staff_hdr, data={"client_id": str(api_env["client_a_id"]), "financial_year_id": str(api_env["fy_a_id"])}, files={"file": ("fake.pdf", b"not pdf", "application/pdf")})
+    assert invalid.status_code == 400
+    uid = tc.get("/api/users", headers=admin_hdr).json()[1]["id"]
+    updated = tc.patch(f"/api/users/{uid}", headers=admin_hdr, json={"is_active": False})
+    assert updated.status_code == 200
+    assert tc.post("/api/auth/login", json={"email": updated.json()["email"], "password": "staff123"}).status_code == 401
+
+
+def test_financial_year_label_must_match_dates(api_env: dict) -> None:
+    hdr = _login(api_env["tc"], "admin@ca-firm.local", "admin123")
+    resp = api_env["tc"].post(f"/api/clients/{api_env['client_a_id']}/financial-years", headers=hdr, json={"label": "2025-26", "start_date": "2026-04-01", "end_date": "2027-03-31"})
+    assert resp.status_code == 422
