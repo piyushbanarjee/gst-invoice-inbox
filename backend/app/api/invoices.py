@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -138,6 +139,8 @@ def update_invoice(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Associated document not found.",
         )
+    if document.status in (DocumentStatus.APPROVED, DocumentStatus.REJECTED):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Reviewed invoices must be reopened before editing.")
 
     changes_made = False
     for field_name in payload.model_fields_set:
@@ -169,30 +172,11 @@ def update_invoice(
                 .order_by(LineItem.id)
             ).all()
         )
-        old_snapshot = [
-            (
-                li.description,
-                li.hsn_sac or "",
-                _fmt_audit_value(li.quantity),
-                _fmt_audit_value(li.unit_price),
-                _fmt_audit_value(li.taxable_amount),
-                _fmt_audit_value(li.gst_rate),
-                _fmt_audit_value(li.line_total),
-            )
-            for li in existing_items
-        ]
-        new_snapshot = [
-            (
-                li.description.strip(),
-                (li.hsn_sac or "").strip(),
-                _fmt_audit_value(li.quantity),
-                _fmt_audit_value(li.unit_price),
-                _fmt_audit_value(li.taxable_amount),
-                _fmt_audit_value(li.gst_rate),
-                _fmt_audit_value(li.line_total),
-            )
-            for li in payload.line_items
-        ]
+        attrs = ("description", "hsn_sac", "quantity", "unit_price", "taxable_amount", "gst_rate", "line_total")
+        def item_values(item):
+            return {key: (str(getattr(item, key)).strip() if getattr(item, key) is not None else None) for key in attrs}
+        old_snapshot = [item_values(li) for li in existing_items]
+        new_snapshot = [item_values(li) for li in payload.line_items]
         if old_snapshot != new_snapshot:
             session.exec(
                 delete(LineItem).where(LineItem.invoice_id == invoice.id)  # type: ignore[arg-type]
@@ -217,8 +201,8 @@ def update_invoice(
                     user_id=current_user.id,
                     action="line_items_updated",
                     field_name="line_items",
-                    old_value=f"{len(existing_items)} item(s)",
-                    new_value=f"{len(payload.line_items)} item(s)",
+                    old_value=json.dumps(old_snapshot, separators=(",", ":")),
+                    new_value=json.dumps(new_snapshot, separators=(",", ":")),
                 )
             )
             changes_made = True
@@ -272,6 +256,27 @@ def update_invoice(
         document.updated_at = utcnow()
         session.add(document)
 
+    session.commit()
+    session.refresh(invoice)
+    return _build_invoice_detail(session, invoice)
+
+
+@router.post("/invoices/{invoice_id}/reopen", response_model=InvoiceDetailResponse)
+def reopen_invoice(invoice_id: int, payload: dict, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)) -> InvoiceDetailResponse:
+    reason = str(payload.get("reason", "")).strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="A reason is required to reopen an invoice.")
+    invoice = _get_invoice_with_access(invoice_id, current_user, session)
+    document = session.get(Document, invoice.document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Associated document not found.")
+    if document.status not in (DocumentStatus.APPROVED, DocumentStatus.REJECTED):
+        raise HTTPException(status_code=409, detail="Only approved or rejected invoices can be reopened.")
+    old_status = document.status
+    document.status = DocumentStatus.NEEDS_REVIEW
+    document.updated_at = utcnow()
+    session.add(document)
+    session.add(AuditLog(client_id=invoice.client_id, invoice_id=invoice.id, user_id=current_user.id, action="invoice_reopened", field_name="status", old_value=old_status.value, new_value=f"needs_review: {reason}"))
     session.commit()
     session.refresh(invoice)
     return _build_invoice_detail(session, invoice)

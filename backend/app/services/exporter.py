@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 from sqlmodel import Session, select
 
-from app.models.entities import Client, Document, DocumentStatus, Invoice
+from app.models.entities import Client, Document, DocumentStatus, Invoice, LineItem, ValidationSeverity
 from app.schemas.api import MonthlyRegisterResponse, MonthlyRegisterRow
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,18 @@ def get_approved_invoices(
         )
         .order_by(Invoice.invoice_date, Invoice.id)
     )
-    return list(session.exec(stmt).all())
+    from app.services.gst_validator import validate_invoice
+
+    approved = list(session.exec(stmt).all())
+    eligible: list[Invoice] = []
+    for invoice in approved:
+        items = session.exec(select(LineItem).where(LineItem.invoice_id == invoice.id).order_by(LineItem.id)).all()
+        results = validate_invoice(invoice, items, session=session)
+        if not invoice.is_duplicate and not any(not result.passed and result.severity == ValidationSeverity.ERROR for result in results):
+            eligible.append(invoice)
+        else:
+            logger.warning("Skipping invoice %s from export because current validation fails.", invoice.id)
+    return eligible
 
 
 def build_csv(invoices: list[Invoice]) -> str:

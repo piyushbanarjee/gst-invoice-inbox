@@ -174,6 +174,8 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   }
 
   async function handleDecision(action) {
+    const verb = action === 'approve' ? 'Approve' : 'Reject';
+    if (!window.confirm(`${verb} this invoice?`)) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -213,6 +215,18 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   const { invoice, document: doc, line_items: lineItems, validation_results: rules, audit_logs: logs } = detail;
   const failedRules = rules.filter((r) => !r.passed);
   const isPdf = doc.mime_type === 'application/pdf';
+  const isReviewed = doc.status === 'approved' || doc.status === 'rejected';
+
+  async function handleReopen() {
+    const reason = window.prompt('Reason for reopening this invoice:');
+    if (!reason?.trim()) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await apiJson(`/api/invoices/${invoiceId}/reopen`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+      setDetail(updated); setNotice('Invoice reopened for correction.'); onChanged?.();
+    } catch (err) { setError(err.message || 'Failed to reopen invoice.'); }
+    finally { setBusy(false); }
+  }
 
   return (
     <div>
@@ -228,6 +242,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
           </span>
         </div>
         <div className="action-row" style={{ marginTop: 0 }}>
+          {isReviewed && <button className="btn" disabled={busy} onClick={handleReopen}>Reopen for Correction</button>}
           <button
             className="btn btn-ok"
             disabled={busy || doc.status === 'approved'}
@@ -310,6 +325,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                         type={f.type}
                         step={f.type === 'number' ? '0.01' : undefined}
                         value={form[f.key] ?? ''}
+                        disabled={isReviewed}
                         onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
                       />
                     </div>
@@ -317,7 +333,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                 </div>
 
                 <div className="action-row">
-                  <button className="btn btn-primary" type="submit" disabled={busy}>
+                  <button className="btn btn-primary" type="submit" disabled={busy || isReviewed}>
                     {busy ? 'Saving…' : 'Save & Re-validate'}
                   </button>
                 </div>
@@ -368,16 +384,16 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                           <td>
                             <input
                               type="text"
-                              required
+                              required disabled={isReviewed}
                               value={li.description}
-                              onChange={(e) => updateItemRow(idx, 'description', e.target.value)}
+                              disabled={isReviewed} onChange={(e) => updateItemRow(idx, 'description', e.target.value)}
                               style={{ width: '100%', minWidth: 120, padding: '4px 6px' }}
                             />
                           </td>
                           <td>
                             <input
                               type="text"
-                              value={li.hsn_sac}
+                              value={li.hsn_sac} disabled={isReviewed}
                               onChange={(e) => updateItemRow(idx, 'hsn_sac', e.target.value)}
                               style={{ width: 64, padding: '4px 6px' }}
                             />
@@ -386,7 +402,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <input
                               type="number"
                               step="0.01"
-                              required
+                              required disabled={isReviewed}
                               value={li.quantity}
                               onChange={(e) => updateItemRow(idx, 'quantity', e.target.value)}
                               style={{ width: 62, padding: '4px 6px', textAlign: 'right' }}
@@ -396,7 +412,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <input
                               type="number"
                               step="0.01"
-                              required
+                              required disabled={isReviewed}
                               value={li.unit_price}
                               onChange={(e) => updateItemRow(idx, 'unit_price', e.target.value)}
                               style={{ width: 76, padding: '4px 6px', textAlign: 'right' }}
@@ -406,7 +422,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <input
                               type="number"
                               step="0.01"
-                              required
+                              required disabled={isReviewed}
                               value={li.taxable_amount}
                               onChange={(e) => updateItemRow(idx, 'taxable_amount', e.target.value)}
                               style={{ width: 82, padding: '4px 6px', textAlign: 'right' }}
@@ -416,7 +432,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <input
                               type="number"
                               step="0.01"
-                              required
+                              required disabled={isReviewed}
                               value={li.gst_rate}
                               onChange={(e) => updateItemRow(idx, 'gst_rate', e.target.value)}
                               style={{ width: 58, padding: '4px 6px', textAlign: 'right' }}
@@ -436,6 +452,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                             <button
                               type="button"
                               className="btn"
+                              disabled={isReviewed}
                               onClick={() => removeItemRow(idx)}
                               style={{ padding: '4px 8px' }}
                             >
@@ -449,10 +466,10 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
                 </div>
               )}
               <div className="action-row">
-                <button type="button" className="btn" onClick={addItemRow}>
+                <button type="button" className="btn" disabled={isReviewed} onClick={addItemRow}>
                   + Add Line Item
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
+                <button type="submit" className="btn btn-primary" disabled={busy || isReviewed}>
                   {busy ? 'Saving…' : 'Save Line Items & Re-validate'}
                 </button>
               </div>

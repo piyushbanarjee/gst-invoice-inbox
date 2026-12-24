@@ -24,7 +24,7 @@ VALID_STATE_CODES = {f"{n:02d}" for n in range(1, 39)} | {"97", "99"}
 
 TAX_SPLIT_TOLERANCE = Decimal("0.01")
 LINE_TOTAL_TOLERANCE = Decimal("0.05")
-GRAND_TOTAL_TOLERANCE = Decimal("1.00")
+GRAND_TOTAL_TOLERANCE = Decimal("0.05")
 
 
 def _q2(value: Decimal) -> Decimal:
@@ -350,7 +350,8 @@ def _check_grand_total(invoice: Invoice) -> ValidationResult:
 
     expected = _q2(taxable + cgst + sgst + igst + round_off)
     diff = abs(expected - total)
-    if diff <= GRAND_TOTAL_TOLERANCE:
+    valid_round_off = abs(round_off) <= Decimal("1.00")
+    if diff <= GRAND_TOTAL_TOLERANCE and valid_round_off:
         return _result(
             invoice.id,
             "GRAND_TOTAL",
@@ -364,7 +365,7 @@ def _check_grand_total(invoice: Invoice) -> ValidationResult:
         "GRAND_TOTAL",
         ValidationSeverity.ERROR,
         False,
-        f"Grand total {total} does not match taxable + taxes + round-off ({expected}); difference is {diff}.",
+        f"Grand total {total} does not match taxable + taxes + round-off ({expected}); difference is {diff}. Tolerance is ₹0.05 and explicit round-off must be within ±₹1.00.",
         "total_amount",
     )
 
@@ -373,7 +374,7 @@ def _check_duplicate_invoice(
     invoice: Invoice, session: Optional[Session]
 ) -> ValidationResult:
     sup = (invoice.supplier_gstin or "").strip().upper()
-    inv_no = (invoice.invoice_number or "").strip().upper()
+    inv_no = re.sub(r"[^A-Z0-9]", "", (invoice.invoice_number or "").upper())
 
     if session is None or not sup or not inv_no:
         return _result(
@@ -389,12 +390,12 @@ def _check_duplicate_invoice(
         Invoice.client_id == invoice.client_id,
         Invoice.financial_year_id == invoice.financial_year_id,
         func.upper(Invoice.supplier_gstin) == sup,
-        func.upper(Invoice.invoice_number) == inv_no,
     )
     if invoice.id is not None:
         stmt = stmt.where(Invoice.id != invoice.id)
 
-    duplicate = session.exec(stmt).first()
+    duplicate = next((candidate for candidate in session.exec(stmt).all()
+                      if re.sub(r"[^A-Z0-9]", "", (candidate.invoice_number or "").upper()) == inv_no), None)
     if duplicate is not None:
         return _result(
             invoice.id,
@@ -413,6 +414,18 @@ def _check_duplicate_invoice(
         f"Invoice '{inv_no}' is unique for this client and financial year.",
         "invoice_number",
     )
+
+
+def _check_line_to_header_tax(invoice: Invoice, line_items: Sequence[LineItem]) -> ValidationResult:
+    if not line_items:
+        return _result(invoice.id, "LINE_TO_HEADER_TAX", ValidationSeverity.WARNING, False, "No line items are available for header reconciliation.", "line_items")
+    taxable = _q2(sum((Decimal(li.taxable_amount) for li in line_items), Decimal("0")))
+    expected_tax = _q2(sum((_q2(Decimal(li.taxable_amount) * Decimal(li.gst_rate) / Decimal("100")) for li in line_items), Decimal("0")))
+    header_taxable = _q2(Decimal(invoice.taxable_value))
+    header_tax = _q2(Decimal(invoice.cgst_amount) + Decimal(invoice.sgst_amount) + Decimal(invoice.igst_amount))
+    ok = abs(taxable - header_taxable) <= Decimal("0.05") and abs(expected_tax - header_tax) <= Decimal("0.05")
+    message = f"Line taxable total {taxable} vs header {header_taxable}; line GST by declared rates {expected_tax} vs header tax {header_tax}."
+    return _result(invoice.id, "LINE_TO_HEADER_TAX", ValidationSeverity.ERROR, ok, message, "line_items")
 
 
 def _check_required_fields(invoice: Invoice) -> list[ValidationResult]:
@@ -627,6 +640,7 @@ def validate_invoice(
     results.append(_check_pos_mismatch(invoice))
     results.append(_check_tax_split(invoice))
     results.append(_check_line_totals(invoice, line_items))
+    results.append(_check_line_to_header_tax(invoice, line_items))
     results.append(_check_grand_total(invoice))
     results.append(_check_duplicate_invoice(invoice, session))
     return results
