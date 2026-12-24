@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+import re
 from sqlmodel import Session, select
 
 from app.core.security import (
@@ -135,6 +136,11 @@ def create_financial_year(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Financial year start_date must be before end_date.",
         )
+    match = re.fullmatch(r"(\d{4})-(\d{2})", label)
+    expected_start = int(match.group(1)) if match else None
+    expected_end = (expected_start + 1) % 100 if expected_start is not None else None
+    if not match or int(match.group(2)) != expected_end or payload.start_date.isoformat() != f"{expected_start}-04-01" or payload.end_date.isoformat() != f"{expected_start + 1}-03-31":
+        raise HTTPException(status_code=422, detail="Financial year must use YYYY-YY and span April 1 through March 31 of the following year.")
     existing = session.exec(
         select(FinancialYear).where(
             FinancialYear.client_id == client_id,

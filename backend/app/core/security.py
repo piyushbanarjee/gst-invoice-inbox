@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import os
+import logging
 from typing import Optional
 
 import bcrypt
@@ -13,11 +14,15 @@ from app.models.entities import Client, ClientMembership, User, UserRole
 
 JWT_ALGORITHM = "HS256"
 DEFAULT_DEV_SECRET = "dev-only-gst-inbox-secret-change-in-production"
+logger = logging.getLogger(__name__)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
 def _jwt_secret() -> str:
-    return os.getenv("JWT_SECRET", DEFAULT_DEV_SECRET)
+    secret = os.getenv("JWT_SECRET", DEFAULT_DEV_SECRET)
+    if secret == DEFAULT_DEV_SECRET and os.getenv("SEED_ON_STARTUP", "true").lower() == "false":
+        logger.warning("JWT_SECRET is using the default development secret while SEED_ON_STARTUP=false.")
+    return secret
 
 
 def _jwt_expire_hours() -> int:

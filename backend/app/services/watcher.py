@@ -31,6 +31,8 @@ def _resolve_target_scope(
         user = session.exec(select(User).where(User.email == configured_email, User.is_active == True)).first()  # noqa: E712
     else:
         user = session.exec(select(User).where(User.role == UserRole.ADMIN, User.is_active == True).order_by(User.id)).first()  # noqa: E712
+        if user is None:
+            logger.warning("Watch folder requires WATCH_FOLDER_USER_EMAIL or an active admin user.")
     if user is None or user.id is None:
         return None
 

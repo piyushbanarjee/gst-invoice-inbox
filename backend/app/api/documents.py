@@ -158,6 +158,8 @@ def list_documents(
     client_id: Optional[int] = Query(default=None),
     financial_year_id: Optional[int] = Query(default=None),
     status_filter: Optional[DocumentStatus] = Query(default=None, alias="status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> list[DocumentListItem]:
@@ -178,7 +180,7 @@ def list_documents(
     if status_filter is not None:
         stmt = stmt.where(Document.status == status_filter)
 
-    docs = session.exec(stmt).all()
+    docs = session.exec(stmt.offset(offset).limit(limit)).all()
     if not docs:
         return []
 

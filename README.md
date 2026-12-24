@@ -73,6 +73,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `WATCH_FOLDER_INTERVAL_SECONDS` | `5` | Poll interval in seconds |
 | `WATCH_FOLDER_CLIENT_ID` | *(first client)* | Target client ID for auto-ingested files |
 | `WATCH_FOLDER_FY_ID` | *(latest FY)* | Target financial year ID for auto-ingested files |
+| `WATCH_FOLDER_USER_EMAIL` | *(active admin fallback)* | Explicit active user attributed to watched-folder uploads |
 
 Processed watched-folder files are moved to `<watch_folder>/processed/` (failures move to `failed/`) so they are never re-ingested.
 
@@ -96,11 +97,18 @@ Processed watched-folder files are moved to `<watch_folder>/processed/` (failure
 
 ## Benchmark Accuracy (150 Synthetic Invoices)
 
+These scores use a generated benchmark and do not represent performance across varied real-world invoice layouts. Human review remains necessary.
+
 Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py` (full report in [reports/extraction_accuracy.md](reports/extraction_accuracy.md) and [reports/extraction_accuracy.json](reports/extraction_accuracy.json)):
 
 - **PDFs (100):** `100.0%` across all 12 extracted fields.
 - **PNGs (50, tilted/noisy/blurred OCR):** `100.0%` on `invoice_date`, `taxable_value`, `round_off`, `total_amount`; `98.0%` on `invoice_number`, `place_of_supply`, `cgst_amount`, `sgst_amount`; `92.0%` on `buyer_gstin` & `igst_amount`; `84.0%` on `supplier_gstin`; `48.0%` on `line_count`.
 - **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5), and `DUPLICATE_INVOICE` (5/5).
+
+## Deployment limitations
+
+- Local development serves HTTP. Production HTTPS certificates and reverse-proxy TLS termination must be configured by the deployer.
+- SQLite is the development database. Production database rollout and schema migrations are not provided.
 
 ### Run Tests
 

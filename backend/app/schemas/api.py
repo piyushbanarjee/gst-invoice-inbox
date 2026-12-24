@@ -73,6 +73,16 @@ class UserCreateRequest(BaseModel):
     role: UserRole = UserRole.STAFF
 
 
+class UserUpdateRequest(BaseModel):
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=4, max_length=128)
+
+    @field_validator("is_active", "password", mode="after")
+    @classmethod
+    def _require_user_update(cls, value):
+        return value
+
+
 class MembershipCreateRequest(BaseModel):
     user_id: int
 

@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Prevent edits to approved or rejected invoices until they are reopened with an audited reason; add field-level line-item audit snapshots.
+- Tighten total checks, reconcile line items with invoice headers, normalize invoice-number duplicate checks, and revalidate approved invoices during exports.
+- Check upload signatures, limit PDFs to 20 pages, sanitize bulk processing errors, attribute watched-folder uploads to a configured user or active admin, and use Ollama's JSON schema mode.
+- Add admin user activation/password reset, validate financial-year labels and dates, and paginate document listing.
+
+### Limitations
+- Extraction benchmark results use synthetic invoices and may not generalize to varied real invoice layouts.
+- Local HTTP does not configure reverse-proxy TLS; production database migrations beyond the SQLite development setup are not included.
+
 ## [1.0.0] - 2026-12-23
 
 ### Added

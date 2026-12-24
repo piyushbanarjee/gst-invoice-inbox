@@ -10,7 +10,7 @@ from app.core.security import (
 )
 from app.db.session import get_session
 from app.models.entities import User
-from app.schemas.api import LoginRequest, TokenResponse, UserCreateRequest, UserRead
+from app.schemas.api import LoginRequest, TokenResponse, UserCreateRequest, UserRead, UserUpdateRequest
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 users_router = APIRouter(prefix="/api/users", tags=["users"])
@@ -69,4 +69,19 @@ def create_user(
     session.add(user)
     session.commit()
     session.refresh(user)
+    return UserRead.model_validate(user)
+
+
+@users_router.patch("/{user_id}", response_model=UserRead)
+def update_user(user_id: int, payload: UserUpdateRequest, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> UserRead:
+    if not payload.model_fields_set:
+        raise HTTPException(status_code=422, detail="Provide is_active or password.")
+    user = session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail=f"User {user_id} not found.")
+    if payload.is_active is not None:
+        user.is_active = payload.is_active
+    if payload.password is not None:
+        user.password_hash = hash_password(payload.password)
+    session.add(user); session.commit(); session.refresh(user)
     return UserRead.model_validate(user)
