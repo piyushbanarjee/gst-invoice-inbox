@@ -22,6 +22,7 @@ class ExtractionError(ValueError):
 
 
 MIN_PDF_TEXT_CHARS = 40
+MAX_PDF_PAGES = 20
 OCR_CONFIG = "--psm 4"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 _OCR_KEYWORDS = ("invoice", "gstin", "total", "taxable", "cgst", "sgst", "igst")
@@ -209,6 +210,8 @@ def _extract_raw_text(
             with pymupdf.open(file_path) as doc:
                 if doc.page_count == 0:
                     raise ExtractionError(f"PDF '{file_path.name}' contains no pages.")
+                if doc.page_count > MAX_PDF_PAGES:
+                    raise ExtractionError(f"PDF exceeds the {MAX_PDF_PAGES}-page processing limit.")
                 text_parts = [page.get_text("text") for page in doc]
                 combined = "\n".join(text_parts).strip()
                 if len(combined) >= MIN_PDF_TEXT_CHARS:
@@ -224,7 +227,7 @@ def _extract_raw_text(
         except ExtractionError:
             raise
         except Exception as exc:
-            raise ExtractionError(f"Corrupt or unreadable PDF '{file_path.name}': {exc}") from exc
+            raise ExtractionError("Corrupt or unreadable PDF.") from exc
 
     if suffix in IMAGE_EXTENSIONS or (mime_type and mime_type.startswith("image/")):
         try:
@@ -232,7 +235,7 @@ def _extract_raw_text(
                 img.load()
                 return _ocr_image(img).strip(), "tesseract_ocr"
         except Exception as exc:
-            raise ExtractionError(f"Corrupt or unreadable image '{file_path.name}': {exc}") from exc
+            raise ExtractionError("Corrupt or unreadable image.") from exc
 
     raise ExtractionError(f"Unsupported file type for extraction: {file_path.name}")
 
@@ -494,7 +497,7 @@ def _extract_with_ollama(
             json={
                 "model": model,
                 "prompt": prompt,
-                "format": "json",
+                "format": ExtractedInvoice.model_json_schema(),
                 "stream": False,
             },
             timeout=15.0,

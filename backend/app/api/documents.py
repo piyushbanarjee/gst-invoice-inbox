@@ -53,6 +53,7 @@ EXT_MIME_MAP = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
 }
+MAGIC_PREFIXES = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff"}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
 
 
@@ -89,6 +90,8 @@ async def _ingest_single_file(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File '{original_name}' exceeds maximum size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
         )
+    if not content.startswith(MAGIC_PREFIXES[ext]):
+        raise HTTPException(status_code=400, detail=f"File '{original_name}' does not match its declared file type.")
 
     upload_dir = get_upload_dir()
     stored_filename = f"{uuid4().hex}{ext}"
@@ -311,6 +314,6 @@ async def bulk_upload_documents(
         except HTTPException as exc:
             failed.append(BulkUploadFailure(filename=fname, error=str(exc.detail)))
         except Exception as exc:
-            failed.append(BulkUploadFailure(filename=fname, error=str(exc)))
+            failed.append(BulkUploadFailure(filename=fname, error="File could not be processed due to an internal error."))
 
     return BulkUploadResponse(uploaded=uploaded, failed=failed)

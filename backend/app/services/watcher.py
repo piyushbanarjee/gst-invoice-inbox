@@ -15,6 +15,7 @@ from app.models.entities import (
     DocumentStatus,
     FinancialYear,
     User,
+    UserRole,
 )
 from app.services.pipeline import process_document
 
@@ -25,7 +26,11 @@ def _resolve_target_scope(
     session: Session,
 ) -> tuple[int, int, int] | None:
     """Resolve (client_id, financial_year_id, user_id) for watched-folder ingestion."""
-    user = session.exec(select(User).order_by(User.id)).first()
+    configured_email = os.getenv("WATCH_FOLDER_USER_EMAIL", "").strip().lower()
+    if configured_email:
+        user = session.exec(select(User).where(User.email == configured_email, User.is_active == True)).first()  # noqa: E712
+    else:
+        user = session.exec(select(User).where(User.role == UserRole.ADMIN, User.is_active == True).order_by(User.id)).first()  # noqa: E712
     if user is None or user.id is None:
         return None
 
@@ -86,6 +91,9 @@ def scan_watch_folder_once(watch_path: Path) -> int:
             stored_filename = f"{uuid4().hex}{ext}"
             dest = upload_dir / stored_filename
             try:
+                from app.api.documents import MAGIC_PREFIXES
+                if not src.read_bytes().startswith(MAGIC_PREFIXES[ext]):
+                    raise ValueError("File signature does not match extension")
                 shutil.copy2(src, dest)
                 doc = Document(
                     client_id=client_id,
