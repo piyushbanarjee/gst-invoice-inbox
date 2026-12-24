@@ -2,6 +2,7 @@ from collections import defaultdict
 import csv
 from decimal import Decimal, ROUND_HALF_UP
 import io
+import logging
 import xml.etree.ElementTree as ET
 
 from sqlmodel import Session, select
@@ -9,7 +10,18 @@ from sqlmodel import Session, select
 from app.models.entities import Client, Document, DocumentStatus, Invoice
 from app.schemas.api import MonthlyRegisterResponse, MonthlyRegisterRow
 
+logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
+MAX_TALLY_ROUND_OFF = Decimal("1.00")
+
+# Standard Tally ledger names created/referenced in exported purchase vouchers
+TALLY_CORE_LEDGERS: list[tuple[str, str]] = [
+    ("GST Purchases", "Purchase Accounts"),
+    ("Input CGST", "Duties & Taxes"),
+    ("Input SGST", "Duties & Taxes"),
+    ("Input IGST", "Duties & Taxes"),
+    ("Round Off", "Indirect Expenses"),
+]
 
 
 def _q2(value: Decimal) -> Decimal:
@@ -26,6 +38,7 @@ def get_approved_invoices(
             Invoice.client_id == client_id,
             Invoice.financial_year_id == financial_year_id,
             Document.status == DocumentStatus.APPROVED,
+            Invoice.is_duplicate == False,  # noqa: E712
         )
         .order_by(Invoice.invoice_date, Invoice.id)
     )
@@ -80,8 +93,20 @@ def _add_ledger_entry(
     ET.SubElement(entry, "AMOUNT").text = f"{_q2(amount):.2f}"
 
 
+def _add_ledger_master_stub(
+    parent: ET.Element, name: str, group_parent: str
+) -> None:
+    tally_msg = ET.SubElement(parent, "TALLYMESSAGE")
+    tally_msg.set("xmlns:UDF", "TallyUDF")
+    ledger = ET.SubElement(tally_msg, "LEDGER")
+    ledger.set("NAME", name)
+    ledger.set("ACTION", "Create")
+    ET.SubElement(ledger, "NAME").text = name
+    ET.SubElement(ledger, "PARENT").text = group_parent
+
+
 def build_tally_xml(invoices: list[Invoice], client: Client) -> bytes:
-    """Build valid Tally-compatible Purchase Voucher import XML."""
+    """Build valid Tally-compatible Purchase Voucher import XML with balanced entries."""
     envelope = ET.Element("ENVELOPE")
     header = ET.SubElement(envelope, "HEADER")
     ET.SubElement(header, "TALLYREQUEST").text = "Import Data"
@@ -96,7 +121,44 @@ def build_tally_xml(invoices: list[Invoice], client: Client) -> bytes:
 
     request_data = ET.SubElement(import_data, "REQUESTDATA")
 
+    eligible: list[tuple[Invoice, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]] = []
+    party_names: list[str] = []
+    seen_parties: set[str] = set()
+
     for inv in invoices:
+        if inv.is_duplicate:
+            logger.warning("Skipping duplicate invoice %s from Tally XML export.", inv.id)
+            continue
+
+        taxable = _q2(inv.taxable_value)
+        cgst = _q2(inv.cgst_amount)
+        sgst = _q2(inv.sgst_amount)
+        igst = _q2(inv.igst_amount)
+        total = _q2(inv.total_amount)
+        # Reconcile exact debit/credit balance via Round Off; skip grossly unbalanced vouchers
+        balance_round_off = _q2(total - (taxable + cgst + sgst + igst))
+        if abs(balance_round_off) > MAX_TALLY_ROUND_OFF:
+            logger.warning(
+                "Skipping unbalanced invoice %s from Tally XML export (diff=%s).",
+                inv.id,
+                balance_round_off,
+            )
+            continue
+
+        party_name = inv.supplier_name or "Sundry Creditor"
+        if party_name not in seen_parties:
+            seen_parties.add(party_name)
+            party_names.append(party_name)
+
+        eligible.append((inv, taxable, cgst, sgst, igst, balance_round_off, total))
+
+    # Emit ledger master stubs so Tally can resolve/create required ledgers cleanly
+    for ledger_name, parent_group in TALLY_CORE_LEDGERS:
+        _add_ledger_master_stub(request_data, ledger_name, parent_group)
+    for party_name in party_names:
+        _add_ledger_master_stub(request_data, party_name, "Sundry Creditors")
+
+    for inv, taxable, cgst, sgst, igst, round_off, total in eligible:
         tally_msg = ET.SubElement(request_data, "TALLYMESSAGE")
         tally_msg.set("xmlns:UDF", "TallyUDF")
 
@@ -115,25 +177,29 @@ def build_tally_xml(invoices: list[Invoice], client: Client) -> bytes:
         ET.SubElement(voucher, "PARTYGSTIN").text = inv.supplier_gstin or ""
         ET.SubElement(voucher, "PLACEOFSUPPLY").text = inv.place_of_supply or ""
 
-        taxable = _q2(inv.taxable_value)
-        cgst = _q2(inv.cgst_amount)
-        sgst = _q2(inv.sgst_amount)
-        igst = _q2(inv.igst_amount)
-        round_off = _q2(inv.round_off)
-        total = _q2(inv.total_amount)
-
         # In Tally XML, debits are negative ("Yes") and credits are positive ("No")
-        _add_ledger_entry(voucher, party_name, "No", total)
-        _add_ledger_entry(voucher, "GST Purchases", "Yes", -taxable)
+        entries: list[tuple[str, str, Decimal]] = [
+            (party_name, "No", total),
+            ("GST Purchases", "Yes", -taxable),
+        ]
         if cgst != ZERO:
-            _add_ledger_entry(voucher, "Input CGST", "Yes", -cgst)
+            entries.append(("Input CGST", "Yes", -cgst))
         if sgst != ZERO:
-            _add_ledger_entry(voucher, "Input SGST", "Yes", -sgst)
+            entries.append(("Input SGST", "Yes", -sgst))
         if igst != ZERO:
-            _add_ledger_entry(voucher, "Input IGST", "Yes", -igst)
+            entries.append(("Input IGST", "Yes", -igst))
         if round_off != ZERO:
             is_debit = "Yes" if round_off > ZERO else "No"
-            _add_ledger_entry(voucher, "Round Off", is_debit, -round_off)
+            entries.append(("Round Off", is_debit, -round_off))
+
+        net = _q2(sum((amt for _, _, amt in entries), ZERO))
+        if net != ZERO:
+            logger.warning("Skipping voucher %s due to non-zero net %s.", inv.id, net)
+            request_data.remove(tally_msg)
+            continue
+
+        for ledger_name, is_deemed_positive, amount in entries:
+            _add_ledger_entry(voucher, ledger_name, is_deemed_positive, amount)
 
     ET.indent(envelope, space="  ")
     return ET.tostring(envelope, encoding="utf-8", xml_declaration=True)

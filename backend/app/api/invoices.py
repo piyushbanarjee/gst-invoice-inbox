@@ -258,6 +258,26 @@ def approve_invoice(
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> InvoiceDetailResponse:
+    invoice = _get_invoice_with_access(invoice_id, current_user, session)
+    failed_rules = session.exec(
+        select(ValidationResult).where(
+            ValidationResult.invoice_id == invoice.id,
+            ValidationResult.passed == False,  # noqa: E712
+            ValidationResult.severity == ValidationSeverity.ERROR,
+        )
+    ).all()
+    failed_codes = sorted({vr.rule_code for vr in failed_rules})
+    if invoice.is_duplicate and "DUPLICATE_INVOICE" not in failed_codes:
+        failed_codes.append("DUPLICATE_INVOICE")
+    if failed_codes:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot approve invoice while blocking validation rules are failing: "
+                + ", ".join(failed_codes)
+                + "."
+            ),
+        )
     return _transition_review_status(
         invoice_id=invoice_id,
         target_status=DocumentStatus.APPROVED,

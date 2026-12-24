@@ -89,7 +89,7 @@ Processed watched-folder files are moved to `<watch_folder>/processed/` (failure
 5. **Verify Client Isolation:** Sign in as `staff.a@ca-firm.local` — only Client A appears, and direct API calls for Client B return `403`.
 6. **Export (Approved Invoices Only):** Open **Exports & Register** to download:
    - Approved invoices **CSV** (`/api/exports/csv`)
-   - **Tally XML** purchase vouchers (`/api/exports/tally-xml`)
+   - **Tally XML** purchase vouchers (`/api/exports/tally-xml`) — includes balanced debit/credit entries and `<TALLYMESSAGE>` ledger master stubs for `GST Purchases` (`Purchase Accounts`), `Input CGST` / `Input SGST` / `Input IGST` (`Duties & Taxes`), `Round Off` (`Indirect Expenses`), and each party (`Sundry Creditors`). Duplicates and unbalanced vouchers are excluded automatically.
    - **Monthly Purchase Register** JSON & CSV (`/api/exports/monthly-register`)
 
 ---
