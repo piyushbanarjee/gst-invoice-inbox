@@ -76,8 +76,17 @@ def seed_context(db_session: Session) -> dict[str, int]:
         password_hash="hashed",
         role=UserRole.ADMIN,
     )
-    client_a = Client(name="Client A", gstin="27AAECA1111A1Z5", state_code="27")
-    client_b = Client(name="Client B", gstin="29AAECB2222B1Z3", state_code="29")
+    clean_buyer_gstin = _clean_entry("pdf")["buyer_gstin"]
+    client_a = Client(
+        name="Client A",
+        gstin=clean_buyer_gstin,
+        state_code=clean_buyer_gstin[:2],
+    )
+    client_b = Client(
+        name="Client B",
+        gstin=clean_buyer_gstin,
+        state_code=clean_buyer_gstin[:2],
+    )
     db_session.add_all([user, client_a, client_b])
     db_session.flush()
 

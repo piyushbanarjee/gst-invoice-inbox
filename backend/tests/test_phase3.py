@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, select
 
-from app.db.seed import seed_database
+from app.db.seed import CLIENT_A_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
 from app.models.entities import Client, FinancialYear
@@ -22,13 +22,23 @@ SAMPLE_DIR = REPO_ROOT / "sample_data"
 GROUND_TRUTH = json.loads((SAMPLE_DIR / "ground_truth.json").read_text(encoding="utf-8"))
 
 
-def _clean_pdfs() -> list[dict]:
-    return [e for e in GROUND_TRUTH if e["file_type"] == "pdf" and not e["planted_errors"]]
+def _clean_pdfs(buyer_gstin: str | None = None) -> list[dict]:
+    return [
+        e
+        for e in GROUND_TRUTH
+        if e["file_type"] == "pdf"
+        and not e["planted_errors"]
+        and (buyer_gstin is None or e["buyer_gstin"] == buyer_gstin)
+    ]
 
 
-def _error_pdf(code: str) -> dict:
+def _error_pdf(code: str, buyer_gstin: str | None = None) -> dict:
     return next(
-        e for e in GROUND_TRUTH if e["file_type"] == "pdf" and code in e["planted_errors"]
+        e
+        for e in GROUND_TRUTH
+        if e["file_type"] == "pdf"
+        and code in e["planted_errors"]
+        and (buyer_gstin is None or e["buyer_gstin"] == buyer_gstin)
     )
 
 
@@ -144,7 +154,7 @@ def test_edit_creates_audit_logs_and_revalidates(phase3_env: dict) -> None:
     fy_a_id = phase3_env["fy_a_id"]
     staff_a_hdr = _login(tc, "staff.a@ca-firm.local", "staff123")
 
-    bad_entry = _error_pdf("WRONG_TOTAL")
+    bad_entry = _error_pdf("WRONG_TOTAL", CLIENT_A_GSTIN)
     bad_bytes = (SAMPLE_DIR / bad_entry["relative_path"]).read_bytes()
     up = tc.post(
         "/api/documents/upload",
@@ -195,7 +205,7 @@ def test_bulk_upload_and_approved_exports(phase3_env: dict) -> None:
     fy_a_id = phase3_env["fy_a_id"]
     staff_a_hdr = _login(tc, "staff.a@ca-firm.local", "staff123")
 
-    cleans = _clean_pdfs()[:3]
+    cleans = _clean_pdfs(CLIENT_A_GSTIN)[:3]
     files = [
         ("files", (f"inv_{i}.pdf", (SAMPLE_DIR / e["relative_path"]).read_bytes(), "application/pdf"))
         for i, e in enumerate(cleans)
