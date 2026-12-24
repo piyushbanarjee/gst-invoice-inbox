@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiJson, getStoredToken, setStoredToken } from './api.js';
+import AdminView from './components/AdminView.jsx';
 import ExportsView from './components/ExportsView.jsx';
 import LoginView from './components/LoginView.jsx';
 import ReviewView from './components/ReviewView.jsx';
@@ -57,17 +58,26 @@ export default function App() {
       .finally(() => setAuthChecking(false));
   }, []);
 
+  const loadClients = useCallback(
+    async (preferClientId) => {
+      const list = await apiJson('/api/clients');
+      setClients(list);
+      if (preferClientId && list.some((c) => c.id === preferClientId)) {
+        setClientId(preferClientId);
+        const fys = await apiJson(`/api/clients/${preferClientId}/financial-years`);
+        setFinancialYears(fys);
+        setFyId(fys.length > 0 ? fys[0].id : null);
+      } else if (list.length > 0) {
+        setClientId((curr) => (list.some((c) => c.id === curr) ? curr : list[0].id));
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     if (!user) return;
-    apiJson('/api/clients')
-      .then((list) => {
-        setClients(list);
-        if (list.length > 0) {
-          setClientId(list[0].id);
-        }
-      })
-      .catch((err) => setBanner({ type: 'error', text: err.message }));
-  }, [user]);
+    loadClients().catch((err) => setBanner({ type: 'error', text: err.message }));
+  }, [user, loadClients]);
 
   useEffect(() => {
     if (!clientId) return;
@@ -237,6 +247,17 @@ export default function App() {
         >
           Audit Log
         </button>
+        {user.role === 'admin' && (
+          <button
+            className={`nav-tab ${tab === 'admin' && !selectedInvoiceId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedInvoiceId(null);
+              setTab('admin');
+            }}
+          >
+            Admin
+          </button>
+        )}
       </nav>
 
       <main className="main-container">
@@ -254,6 +275,12 @@ export default function App() {
               refreshData();
             }}
             onChanged={refreshData}
+          />
+        ) : tab === 'admin' && user.role === 'admin' ? (
+          <AdminView
+            clients={clients}
+            selectedClientId={clientId}
+            onClientsChanged={loadClients}
           />
         ) : tab === 'exports' ? (
           <ExportsView clientId={clientId} financialYearId={fyId} />

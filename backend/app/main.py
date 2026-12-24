@@ -48,6 +48,7 @@ def health_check() -> dict[str, str]:
 
 
 app.include_router(auth.router)
+app.include_router(auth.users_router)
 app.include_router(clients.router)
 app.include_router(dashboard.router)
 app.include_router(documents.router)

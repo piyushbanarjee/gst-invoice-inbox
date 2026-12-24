@@ -141,6 +141,8 @@ def update_invoice(
 
     changes_made = False
     for field_name in payload.model_fields_set:
+        if field_name == "line_items":
+            continue
         new_value = getattr(payload, field_name)
         old_value = getattr(invoice, field_name)
         if _fmt_audit_value(old_value) == _fmt_audit_value(new_value):
@@ -158,6 +160,68 @@ def update_invoice(
             )
         )
         changes_made = True
+
+    if "line_items" in payload.model_fields_set and payload.line_items is not None:
+        existing_items = list(
+            session.exec(
+                select(LineItem)
+                .where(LineItem.invoice_id == invoice.id)
+                .order_by(LineItem.id)
+            ).all()
+        )
+        old_snapshot = [
+            (
+                li.description,
+                li.hsn_sac or "",
+                _fmt_audit_value(li.quantity),
+                _fmt_audit_value(li.unit_price),
+                _fmt_audit_value(li.taxable_amount),
+                _fmt_audit_value(li.gst_rate),
+                _fmt_audit_value(li.line_total),
+            )
+            for li in existing_items
+        ]
+        new_snapshot = [
+            (
+                li.description.strip(),
+                (li.hsn_sac or "").strip(),
+                _fmt_audit_value(li.quantity),
+                _fmt_audit_value(li.unit_price),
+                _fmt_audit_value(li.taxable_amount),
+                _fmt_audit_value(li.gst_rate),
+                _fmt_audit_value(li.line_total),
+            )
+            for li in payload.line_items
+        ]
+        if old_snapshot != new_snapshot:
+            session.exec(
+                delete(LineItem).where(LineItem.invoice_id == invoice.id)  # type: ignore[arg-type]
+            )
+            for item_in in payload.line_items:
+                session.add(
+                    LineItem(
+                        invoice_id=invoice.id,  # type: ignore[arg-type]
+                        description=item_in.description.strip(),
+                        hsn_sac=item_in.hsn_sac.strip() if item_in.hsn_sac else None,
+                        quantity=item_in.quantity,
+                        unit_price=item_in.unit_price,
+                        taxable_amount=item_in.taxable_amount,
+                        gst_rate=item_in.gst_rate,
+                        line_total=item_in.line_total,
+                    )
+                )
+            session.add(
+                AuditLog(
+                    client_id=invoice.client_id,
+                    invoice_id=invoice.id,
+                    user_id=current_user.id,
+                    action="line_items_updated",
+                    field_name="line_items",
+                    old_value=f"{len(existing_items)} item(s)",
+                    new_value=f"{len(payload.line_items)} item(s)",
+                )
+            )
+            changes_made = True
 
     session.add(invoice)
     session.flush()

@@ -45,6 +45,7 @@ export async function apiRequest(path, options = {}) {
 
 export async function apiJson(path, options = {}) {
   const res = await apiRequest(path, options);
+  if (res.status === 204) return null;
   return res.json();
 }
 

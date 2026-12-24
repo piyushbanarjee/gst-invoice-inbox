@@ -24,9 +24,23 @@ function toFormState(inv) {
   return state;
 }
 
+function toLineItemState(items) {
+  return (items || []).map((li) => ({
+    id: li.id ?? null,
+    description: li.description ?? '',
+    hsn_sac: li.hsn_sac ?? '',
+    quantity: li.quantity ?? '1.00',
+    unit_price: li.unit_price ?? '0.00',
+    taxable_amount: li.taxable_amount ?? '0.00',
+    gst_rate: li.gst_rate ?? '18.00',
+    line_total: li.line_total ?? '0.00',
+  }));
+}
+
 export default function ReviewView({ invoiceId, onBack, onChanged }) {
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState({});
+  const [itemsForm, setItemsForm] = useState([]);
   const [previewUrl, setPreviewUrl] = useState('');
   const [activeTab, setActiveTab] = useState('review');
   const [loading, setLoading] = useState(true);
@@ -41,6 +55,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
       const data = await apiJson(`/api/invoices/${invoiceId}`);
       setDetail(data);
       setForm(toFormState(data.invoice));
+      setItemsForm(toLineItemState(data.line_items));
     } catch (err) {
       setError(err.message || 'Failed to load invoice.');
     } finally {
@@ -88,6 +103,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
       });
       setDetail(updated);
       setForm(toFormState(updated.invoice));
+      setItemsForm(toLineItemState(updated.line_items));
       setNotice('Saved changes and re-ran GST validation.');
       onChanged?.();
     } catch (err) {
@@ -95,6 +111,66 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleSaveLineItems(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        line_items: itemsForm.map((li) => ({
+          id: li.id,
+          description: li.description.trim(),
+          hsn_sac: li.hsn_sac.trim() || null,
+          quantity: String(li.quantity ?? '').trim(),
+          unit_price: String(li.unit_price ?? '').trim(),
+          taxable_amount: String(li.taxable_amount ?? '').trim(),
+          gst_rate: String(li.gst_rate ?? '').trim(),
+          line_total: String(li.line_total ?? '').trim(),
+        })),
+      };
+      const updated = await apiJson(`/api/invoices/${invoiceId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setDetail(updated);
+      setForm(toFormState(updated.invoice));
+      setItemsForm(toLineItemState(updated.line_items));
+      setNotice('Saved line items and re-ran validation.');
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || 'Failed to save line items.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateItemRow(idx, key, val) {
+    setItemsForm((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, [key]: val } : row))
+    );
+  }
+
+  function addItemRow() {
+    setItemsForm((prev) => [
+      ...prev,
+      {
+        id: null,
+        description: '',
+        hsn_sac: '',
+        quantity: '1.00',
+        unit_price: '0.00',
+        taxable_amount: '0.00',
+        gst_rate: '18.00',
+        line_total: '0.00',
+      },
+    ]);
+  }
+
+  function removeItemRow(idx) {
+    setItemsForm((prev) => prev.filter((_, i) => i !== idx));
   }
 
   async function handleDecision(action) {
@@ -268,36 +344,119 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
           )}
 
           {activeTab === 'items' && (
-            <div>
-              {lineItems.length === 0 ? (
-                <p className="muted">No line items were extracted for this document.</p>
+            <form onSubmit={handleSaveLineItems}>
+              {itemsForm.length === 0 ? (
+                <p className="muted">No line items yet. Add a row below.</p>
               ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Description</th>
-                      <th>HSN</th>
-                      <th className="num">Qty</th>
-                      <th className="num">Rate</th>
-                      <th className="num">GST %</th>
-                      <th className="num">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lineItems.map((li) => (
-                      <tr key={li.id}>
-                        <td>{li.description}</td>
-                        <td>{li.hsn_sac || '-'}</td>
-                        <td className="num">{Number(li.quantity).toFixed(2)}</td>
-                        <td className="num">{Number(li.unit_price).toFixed(2)}</td>
-                        <td className="num">{Number(li.gst_rate).toFixed(0)}%</td>
-                        <td className="num">{Number(li.line_total).toFixed(2)}</td>
+                <div style={{ overflowX: 'auto' }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Description</th>
+                        <th>HSN</th>
+                        <th className="num">Qty</th>
+                        <th className="num">Rate</th>
+                        <th className="num">Taxable</th>
+                        <th className="num">GST %</th>
+                        <th className="num">Total</th>
+                        <th></th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {itemsForm.map((li, idx) => (
+                        <tr key={li.id ?? `new-${idx}`}>
+                          <td>
+                            <input
+                              type="text"
+                              required
+                              value={li.description}
+                              onChange={(e) => updateItemRow(idx, 'description', e.target.value)}
+                              style={{ width: '100%', minWidth: 120, padding: '4px 6px' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              value={li.hsn_sac}
+                              onChange={(e) => updateItemRow(idx, 'hsn_sac', e.target.value)}
+                              style={{ width: 64, padding: '4px 6px' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              value={li.quantity}
+                              onChange={(e) => updateItemRow(idx, 'quantity', e.target.value)}
+                              style={{ width: 62, padding: '4px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              value={li.unit_price}
+                              onChange={(e) => updateItemRow(idx, 'unit_price', e.target.value)}
+                              style={{ width: 76, padding: '4px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              value={li.taxable_amount}
+                              onChange={(e) => updateItemRow(idx, 'taxable_amount', e.target.value)}
+                              style={{ width: 82, padding: '4px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              value={li.gst_rate}
+                              onChange={(e) => updateItemRow(idx, 'gst_rate', e.target.value)}
+                              style={{ width: 58, padding: '4px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              value={li.line_total}
+                              onChange={(e) => updateItemRow(idx, 'line_total', e.target.value)}
+                              style={{ width: 84, padding: '4px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => removeItemRow(idx)}
+                              style={{ padding: '4px 8px' }}
+                            >
+                              &times;
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
-            </div>
+              <div className="action-row">
+                <button type="button" className="btn" onClick={addItemRow}>
+                  + Add Line Item
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {busy ? 'Saving…' : 'Save Line Items & Re-validate'}
+                </button>
+              </div>
+            </form>
           )}
 
           {activeTab === 'audit' && (

@@ -45,6 +45,11 @@ class ClientRead(BaseModel):
     created_at: datetime
 
 
+class ClientCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    gstin: str = Field(min_length=15, max_length=15)
+
+
 class FinancialYearRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -53,6 +58,32 @@ class FinancialYearRead(BaseModel):
     label: str
     start_date: date
     end_date: date
+
+
+class FinancialYearCreateRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=20)
+    start_date: date
+    end_date: date
+
+
+class UserCreateRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    full_name: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=4, max_length=128)
+    role: UserRole = UserRole.STAFF
+
+
+class MembershipCreateRequest(BaseModel):
+    user_id: int
+
+
+class MembershipRead(BaseModel):
+    id: int
+    user_id: int
+    client_id: int
+    user_email: str
+    user_full_name: str
+    user_role: UserRole
 
 
 class DashboardSummary(BaseModel):
@@ -111,6 +142,31 @@ class AuditLogRead(BaseModel):
     timestamp: datetime
 
 
+class LineItemUpdateItem(BaseModel):
+    id: Optional[int] = None
+    description: str = Field(min_length=1, max_length=512)
+    hsn_sac: Optional[str] = Field(default=None, max_length=16)
+    quantity: Decimal
+    unit_price: Decimal
+    taxable_amount: Decimal
+    gst_rate: Decimal
+    line_total: Decimal
+
+    @field_validator(
+        "quantity",
+        "unit_price",
+        "taxable_amount",
+        "gst_rate",
+        "line_total",
+        mode="before",
+    )
+    @classmethod
+    def _reject_blank_line_number(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            raise ValueError("Line item numeric field cannot be blank or null.")
+        return value
+
+
 class InvoiceUpdateRequest(BaseModel):
     supplier_name: Optional[str] = None
     supplier_gstin: Optional[str] = None
@@ -124,6 +180,7 @@ class InvoiceUpdateRequest(BaseModel):
     igst_amount: Optional[Decimal] = None
     round_off: Optional[Decimal] = None
     total_amount: Optional[Decimal] = None
+    line_items: Optional[list[LineItemUpdateItem]] = None
 
     @field_validator(
         "taxable_value",
