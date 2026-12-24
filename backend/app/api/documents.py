@@ -39,6 +39,7 @@ from app.schemas.invoice import (
     LineItemRead,
     ValidationResultRead,
 )
+from app.services.extractor import ExtractionError
 from app.services.pipeline import process_document
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -113,6 +114,14 @@ async def _ingest_single_file(
             file_path=dest_path,
             user_id=user.id,
         )
+    except ExtractionError as exc:
+        session.rollback()
+        if dest_path.exists():
+            dest_path.unlink()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
     except Exception:
         session.rollback()
         if dest_path.exists():

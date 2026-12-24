@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.entities import DocumentStatus, UserRole
 from app.schemas.invoice import (
@@ -124,6 +124,21 @@ class InvoiceUpdateRequest(BaseModel):
     igst_amount: Optional[Decimal] = None
     round_off: Optional[Decimal] = None
     total_amount: Optional[Decimal] = None
+
+    @field_validator(
+        "taxable_value",
+        "cgst_amount",
+        "sgst_amount",
+        "igst_amount",
+        "round_off",
+        "total_amount",
+        mode="before",
+    )
+    @classmethod
+    def _reject_blank_money(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            raise ValueError("Monetary field cannot be blank or null.")
+        return value
 
 
 class InvoiceDetailResponse(BaseModel):

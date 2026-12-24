@@ -17,11 +17,19 @@ from app.schemas.invoice import ExtractedInvoice, ExtractedLineItem, ExtractionM
 
 logger = logging.getLogger(__name__)
 
+class ExtractionError(ValueError):
+    """Raised when an uploaded PDF or image cannot be read or decoded."""
+
+
 MIN_PDF_TEXT_CHARS = 40
 OCR_CONFIG = "--psm 4"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+_OCR_KEYWORDS = ("invoice", "gstin", "total", "taxable", "cgst", "sgst", "igst")
 
 _MONEY_TOKEN = r"-?\d[\d,]*(?:\.\d{1,2})?"
+_RATE_ANNOTATION_RE = re.compile(
+    r"@?\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)|@\s*\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\s*%"
+)
 _INLINE_AMOUNT_RE = re.compile(
     rf"(?:Rs[.,]?\s*|INR\s*)?({_MONEY_TOKEN})", re.IGNORECASE
 )
@@ -142,9 +150,52 @@ def _preprocess_image_for_ocr(image: Image.Image) -> Image.Image:
     return ImageEnhance.Contrast(gray).enhance(1.4)
 
 
+def _ocr_text_score(text: str) -> int:
+    lowered = text.lower()
+    keyword_hits = sum(1 for kw in _OCR_KEYWORDS if kw in lowered)
+    alnum_count = sum(1 for ch in text if ch.isalnum())
+    return keyword_hits * 200 + alnum_count
+
+
 def _ocr_image(image: Image.Image) -> str:
     processed = _preprocess_image_for_ocr(image)
-    return pytesseract.image_to_string(processed, config=OCR_CONFIG)
+    best_text = pytesseract.image_to_string(processed, config=OCR_CONFIG)
+    best_score = _ocr_text_score(best_text)
+
+    # Fast path when upright OCR already yielded clear invoice text
+    lowered = best_text.lower()
+    if len(best_text.strip()) >= 80 and sum(1 for kw in _OCR_KEYWORDS if kw in lowered) >= 2:
+        return best_text
+
+    # Try Tesseract OSD angle hint first for rotated photos without EXIF tags
+    tried_angles = {0}
+    try:
+        osd = pytesseract.image_to_osd(processed)
+        angle_match = re.search(r"Rotate:\s*(\d+)", osd)
+        if angle_match:
+            angle = int(angle_match.group(1)) % 360
+            if angle in (90, 180, 270):
+                tried_angles.add(angle)
+                rotated = processed.rotate(-angle, expand=True)
+                candidate = pytesseract.image_to_string(rotated, config=OCR_CONFIG)
+                score = _ocr_text_score(candidate)
+                if score > best_score:
+                    best_text, best_score = candidate, score
+    except Exception:
+        pass
+
+    # Fallback: try remaining orthogonal rotations when text yield is still weak
+    if len(best_text.strip()) < 80 or sum(1 for kw in _OCR_KEYWORDS if kw in best_text.lower()) < 2:
+        for angle in (90, 180, 270):
+            if angle in tried_angles:
+                continue
+            rotated = processed.rotate(-angle, expand=True)
+            candidate = pytesseract.image_to_string(rotated, config=OCR_CONFIG)
+            score = _ocr_text_score(candidate)
+            if score > best_score:
+                best_text, best_score = candidate, score
+
+    return best_text
 
 
 def _extract_raw_text(
@@ -154,25 +205,36 @@ def _extract_raw_text(
     is_pdf = suffix == ".pdf" or mime_type == "application/pdf"
 
     if is_pdf:
-        with pymupdf.open(file_path) as doc:
-            text_parts = [page.get_text("text") for page in doc]
-            combined = "\n".join(text_parts).strip()
-            if len(combined) >= MIN_PDF_TEXT_CHARS:
-                return combined, "pdf_text"
+        try:
+            with pymupdf.open(file_path) as doc:
+                if doc.page_count == 0:
+                    raise ExtractionError(f"PDF '{file_path.name}' contains no pages.")
+                text_parts = [page.get_text("text") for page in doc]
+                combined = "\n".join(text_parts).strip()
+                if len(combined) >= MIN_PDF_TEXT_CHARS:
+                    return combined, "pdf_text"
 
-            # Scanned PDF fallback: rasterize pages and run Tesseract OCR
-            ocr_parts: list[str] = []
-            for page in doc:
-                pixmap = page.get_pixmap(dpi=250)
-                page_img = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                ocr_parts.append(_ocr_image(page_img))
-            return "\n".join(ocr_parts).strip(), "tesseract_ocr"
+                # Scanned PDF fallback: rasterize pages and run Tesseract OCR
+                ocr_parts: list[str] = []
+                for page in doc:
+                    pixmap = page.get_pixmap(dpi=250)
+                    page_img = Image.open(io.BytesIO(pixmap.tobytes("png")))
+                    ocr_parts.append(_ocr_image(page_img))
+                return "\n".join(ocr_parts).strip(), "tesseract_ocr"
+        except ExtractionError:
+            raise
+        except Exception as exc:
+            raise ExtractionError(f"Corrupt or unreadable PDF '{file_path.name}': {exc}") from exc
 
     if suffix in IMAGE_EXTENSIONS or (mime_type and mime_type.startswith("image/")):
-        with Image.open(file_path) as img:
-            return _ocr_image(img).strip(), "tesseract_ocr"
+        try:
+            with Image.open(file_path) as img:
+                img.load()
+                return _ocr_image(img).strip(), "tesseract_ocr"
+        except Exception as exc:
+            raise ExtractionError(f"Corrupt or unreadable image '{file_path.name}': {exc}") from exc
 
-    raise ValueError(f"Unsupported file type for extraction: {file_path.name}")
+    raise ExtractionError(f"Unsupported file type for extraction: {file_path.name}")
 
 
 def _extract_summary_amount(lines: list[str], label_pattern: str) -> Decimal:
@@ -181,7 +243,7 @@ def _extract_summary_amount(lines: list[str], label_pattern: str) -> Decimal:
         match = regex.search(line)
         if not match:
             continue
-        remainder = line[match.end() :]
+        remainder = _RATE_ANNOTATION_RE.sub(" ", line[match.end() :])
         # Same-line format (common in OCR and single-line tables)
         amt_match = _INLINE_AMOUNT_RE.search(remainder)
         if amt_match:

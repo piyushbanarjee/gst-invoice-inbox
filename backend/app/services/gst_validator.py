@@ -6,7 +6,14 @@ from typing import Optional
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from app.models.entities import Invoice, LineItem, ValidationResult, ValidationSeverity
+from app.models.entities import (
+    Client,
+    FinancialYear,
+    Invoice,
+    LineItem,
+    ValidationResult,
+    ValidationSeverity,
+)
 
 GSTIN_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 GSTIN_FORMAT_RE = re.compile(
@@ -408,14 +415,215 @@ def _check_duplicate_invoice(
     )
 
 
+def _check_required_fields(invoice: Invoice) -> list[ValidationResult]:
+    results: list[ValidationResult] = []
+    missing_fields: list[tuple[str, str]] = []
+
+    if not (invoice.invoice_number or "").strip():
+        missing_fields.append(("invoice_number", "Invoice number is missing or blank."))
+    if invoice.invoice_date is None:
+        missing_fields.append(("invoice_date", "Invoice date is missing or invalid."))
+    if not (invoice.supplier_gstin or "").strip():
+        missing_fields.append(("supplier_gstin", "Supplier GSTIN is missing or blank."))
+    if invoice.taxable_value is None or _q2(Decimal(invoice.taxable_value)) == Decimal("0.00"):
+        missing_fields.append(("taxable_value", "Taxable value is missing or zero."))
+    if invoice.total_amount is None or _q2(Decimal(invoice.total_amount)) == Decimal("0.00"):
+        missing_fields.append(("total_amount", "Total amount is missing or zero."))
+
+    if not missing_fields:
+        return [
+            _result(
+                invoice.id,
+                "REQUIRED_FIELDS",
+                ValidationSeverity.ERROR,
+                True,
+                "All required invoice fields are present.",
+                None,
+            )
+        ]
+
+    for field_name, message in missing_fields:
+        results.append(
+            _result(
+                invoice.id,
+                "REQUIRED_FIELDS",
+                ValidationSeverity.ERROR,
+                False,
+                message,
+                field_name,
+            )
+        )
+    return results
+
+
+def _check_buyer_gstin_checksum(invoice: Invoice) -> ValidationResult:
+    buyer = (invoice.buyer_gstin or "").strip().upper()
+    if len(buyer) != 15 or any(ch not in GSTIN_CHARSET for ch in buyer):
+        return _result(
+            invoice.id,
+            "BUYER_GSTIN_CHECKSUM",
+            ValidationSeverity.ERROR,
+            False,
+            f"Buyer GSTIN '{buyer}' is missing or invalid for Mod-36 checksum verification.",
+            "buyer_gstin",
+        )
+    expected = compute_gstin_checksum(buyer[:14])
+    actual = buyer[14]
+    if actual == expected:
+        return _result(
+            invoice.id,
+            "BUYER_GSTIN_CHECKSUM",
+            ValidationSeverity.ERROR,
+            True,
+            f"Buyer GSTIN '{buyer}' passed Mod-36 checksum validation.",
+            "buyer_gstin",
+        )
+    return _result(
+        invoice.id,
+        "BUYER_GSTIN_CHECKSUM",
+        ValidationSeverity.ERROR,
+        False,
+        f"Buyer GSTIN '{buyer}' failed Mod-36 checksum (expected '{expected}', found '{actual}').",
+        "buyer_gstin",
+    )
+
+
+def _check_buyer_gstin_match(
+    invoice: Invoice, client: Optional[Client]
+) -> ValidationResult:
+    if client is None or not (client.gstin or "").strip():
+        return _result(
+            invoice.id,
+            "BUYER_GSTIN_MATCH",
+            ValidationSeverity.ERROR,
+            True,
+            "Client GSTIN check skipped (no client context provided).",
+            "buyer_gstin",
+        )
+    buyer = (invoice.buyer_gstin or "").strip().upper()
+    expected = client.gstin.strip().upper()
+    if not buyer:
+        return _result(
+            invoice.id,
+            "BUYER_GSTIN_MATCH",
+            ValidationSeverity.ERROR,
+            False,
+            f"Buyer GSTIN is missing; expected client GSTIN '{expected}'.",
+            "buyer_gstin",
+        )
+    if buyer != expected:
+        return _result(
+            invoice.id,
+            "BUYER_GSTIN_MATCH",
+            ValidationSeverity.ERROR,
+            False,
+            f"Buyer GSTIN '{buyer}' does not match assigned client '{client.name}' GSTIN '{expected}'.",
+            "buyer_gstin",
+        )
+    return _result(
+        invoice.id,
+        "BUYER_GSTIN_MATCH",
+        ValidationSeverity.ERROR,
+        True,
+        f"Buyer GSTIN '{buyer}' matches assigned client GSTIN.",
+        "buyer_gstin",
+    )
+
+
+def _check_fy_date_range(
+    invoice: Invoice, financial_year: Optional[FinancialYear]
+) -> ValidationResult:
+    if financial_year is None:
+        return _result(
+            invoice.id,
+            "FY_DATE_RANGE",
+            ValidationSeverity.ERROR,
+            True,
+            "Financial year date range check skipped (no FY context provided).",
+            "invoice_date",
+        )
+    if invoice.invoice_date is None:
+        return _result(
+            invoice.id,
+            "FY_DATE_RANGE",
+            ValidationSeverity.ERROR,
+            False,
+            f"Invoice date is missing; expected a date within FY {financial_year.label} ({financial_year.start_date} to {financial_year.end_date}).",
+            "invoice_date",
+        )
+    if financial_year.start_date <= invoice.invoice_date <= financial_year.end_date:
+        return _result(
+            invoice.id,
+            "FY_DATE_RANGE",
+            ValidationSeverity.ERROR,
+            True,
+            f"Invoice date {invoice.invoice_date} falls within FY {financial_year.label}.",
+            "invoice_date",
+        )
+    return _result(
+        invoice.id,
+        "FY_DATE_RANGE",
+        ValidationSeverity.ERROR,
+        False,
+        f"Invoice date {invoice.invoice_date} is outside FY {financial_year.label} ({financial_year.start_date} to {financial_year.end_date}).",
+        "invoice_date",
+    )
+
+
+def _check_non_negative_amounts(invoice: Invoice) -> ValidationResult:
+    fields = (
+        "taxable_value",
+        "cgst_amount",
+        "sgst_amount",
+        "igst_amount",
+        "total_amount",
+    )
+    negatives = [
+        f"{name} ({_q2(Decimal(getattr(invoice, name)))})"
+        for name in fields
+        if getattr(invoice, name) is not None
+        and _q2(Decimal(getattr(invoice, name))) < Decimal("0.00")
+    ]
+    if negatives:
+        return _result(
+            invoice.id,
+            "NON_NEGATIVE_AMOUNTS",
+            ValidationSeverity.ERROR,
+            False,
+            "Negative monetary amounts are not allowed: " + ", ".join(negatives) + ".",
+            negatives[0].split(" ")[0],
+        )
+    return _result(
+        invoice.id,
+        "NON_NEGATIVE_AMOUNTS",
+        ValidationSeverity.ERROR,
+        True,
+        "All taxable, tax, and total amounts are non-negative.",
+        None,
+    )
+
+
 def validate_invoice(
     invoice: Invoice,
     line_items: Sequence[LineItem],
     session: Optional[Session] = None,
+    client: Optional[Client] = None,
+    financial_year: Optional[FinancialYear] = None,
 ) -> list[ValidationResult]:
+    if session is not None:
+        if client is None and invoice.client_id is not None:
+            client = session.get(Client, invoice.client_id)
+        if financial_year is None and invoice.financial_year_id is not None:
+            financial_year = session.get(FinancialYear, invoice.financial_year_id)
+
     results: list[ValidationResult] = []
+    results.extend(_check_required_fields(invoice))
+    results.append(_check_non_negative_amounts(invoice))
     results.extend(_check_gstin_format(invoice))
     results.append(_check_gstin_checksum(invoice))
+    results.append(_check_buyer_gstin_checksum(invoice))
+    results.append(_check_buyer_gstin_match(invoice, client))
+    results.append(_check_fy_date_range(invoice, financial_year))
     results.append(_check_pos_mismatch(invoice))
     results.append(_check_tax_split(invoice))
     results.append(_check_line_totals(invoice, line_items))
