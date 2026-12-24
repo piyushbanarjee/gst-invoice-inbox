@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 import json
+import importlib.util
 from pathlib import Path
 from typing import Generator
 
@@ -129,7 +130,8 @@ def client(
     app.dependency_overrides[get_session] = _override_session
     user = db_session.get(User, seed_context["user_id"])
     token = create_access_token(user)
-    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as tc:
+    options = {"use_uvloop": True} if importlib.util.find_spec("uvloop") else {}
+    with TestClient(app, backend_options=options, headers={"Authorization": f"Bearer {token}"}) as tc:
         yield tc
     app.dependency_overrides.clear()
 
@@ -213,10 +215,13 @@ def test_validator_catches_line_and_grand_total_errors() -> None:
     assert not by_code["LINE_TOTALS"].passed
     assert not by_code["GRAND_TOTAL"].passed
 
-    # Within ±₹1.00 tolerance passes GRAND_TOTAL
+    # An unexplained ₹0.90 variance fails, while an explicit round-off passes.
     inv_tol, items_tol = _make_valid_invoice(total_amount=Decimal("1180.90"))
     by_code_tol = {r.rule_code: r for r in gst_validator.validate_invoice(inv_tol, items_tol)}
-    assert by_code_tol["GRAND_TOTAL"].passed
+    assert not by_code_tol["GRAND_TOTAL"].passed
+    inv_round, items_round = _make_valid_invoice(round_off=Decimal("0.90"), total_amount=Decimal("1180.90"))
+    by_code_round = {r.rule_code: r for r in gst_validator.validate_invoice(inv_round, items_round)}
+    assert by_code_round["GRAND_TOTAL"].passed
 
 
 def test_extractor_pdf_matches_ground_truth() -> None:

@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 import json
+import importlib.util
 from pathlib import Path
 from typing import Generator
 import xml.etree.ElementTree as ET
@@ -21,6 +22,7 @@ from app.services.exporter import build_tally_xml
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_DIR = REPO_ROOT / "sample_data"
 GROUND_TRUTH = json.loads((SAMPLE_DIR / "ground_truth.json").read_text(encoding="utf-8"))
+TESTCLIENT_BACKEND_OPTIONS = {"use_uvloop": True} if importlib.util.find_spec("uvloop") else {}
 
 
 def _valid_gstin(prefix14: str) -> str:
@@ -117,7 +119,7 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict, 
             yield session
 
         app.dependency_overrides[get_session] = _override
-        with TestClient(app) as tc:
+        with TestClient(app, backend_options=TESTCLIENT_BACKEND_OPTIONS) as tc:
             yield {
                 "tc": tc,
                 "session": session,
