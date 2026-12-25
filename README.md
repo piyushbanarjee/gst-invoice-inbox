@@ -102,8 +102,12 @@ These scores use a generated benchmark and do not represent performance across v
 Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py` (full report in [reports/extraction_accuracy.md](reports/extraction_accuracy.md) and [reports/extraction_accuracy.json](reports/extraction_accuracy.json)):
 
 - **PDFs (100):** `100.0%` across all 12 extracted fields.
-- **PNGs (50, tilted/noisy/blurred OCR):** `100.0%` on `invoice_date`, `taxable_value`, `round_off`, `total_amount`; `98.0%` on `invoice_number`, `place_of_supply`, `cgst_amount`, `sgst_amount`; `92.0%` on `buyer_gstin` & `igst_amount`; `84.0%` on `supplier_gstin`; `48.0%` on `line_count`.
+- **PNGs (50, tilted/noisy/blurred OCR, deskewed):** `100.0%` on `buyer_gstin`, `invoice_date`, `place_of_supply`, `taxable_value`, `cgst_amount`, `sgst_amount`, `round_off`, `total_amount`; `98.0%` on `invoice_number`; `96.0%` on `igst_amount`; `90.0%` on `line_count` (up from `48.0%`); `82.0%` on `supplier_gstin`.
 - **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5), and `DUPLICATE_INVOICE` (5/5).
+
+### Unseen-Layout Benchmark (15 Invoices)
+
+To test out-of-distribution generalization honestly (no parser overfitting, no LLM), `uv --directory backend run python ../scripts/evaluate_unseen.py` evaluates 3 completely different invoice layouts (swapped buyer/supplier columns, vertical monochrome `DD/MM/YYYY`, and retail/trader labels). See [reports/unseen_layout_accuracy.md](reports/unseen_layout_accuracy.md) — **15/15** invoices with extraction gaps were safely caught by validation (`needs_review`).
 
 ## Deployment limitations
 
