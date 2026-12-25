@@ -28,6 +28,7 @@ def process_document(
     document.extraction_method = extracted.extraction_method
     document.updated_at = utcnow()
     session.add(document)
+    session.flush()
 
     invoice = Invoice(
         document_id=document.id,  # type: ignore[arg-type]

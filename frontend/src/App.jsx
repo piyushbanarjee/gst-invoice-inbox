@@ -33,6 +33,7 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState([]);
 
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [dragging, setDragging] = useState(false);
   const [banner, setBanner] = useState(null);
   const fileInputRef = useRef(null);
@@ -124,29 +125,36 @@ export default function App() {
     const files = Array.from(fileList || []);
     if (files.length === 0 || !clientId || !fyId) return;
     setUploading(true);
+    setUploadProgress(`0 / ${files.length}`);
     setBanner(null);
+    let uploadedCount = 0;
+    const failures = [];
     try {
-      if (files.length === 1) {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setUploadProgress(`${i + 1} / ${files.length}: ${file.name}`);
         const fd = new FormData();
-        fd.append('file', files[0]);
+        fd.append('file', file);
         fd.append('client_id', String(clientId));
         fd.append('financial_year_id', String(fyId));
-        const res = await apiJson('/api/documents/upload', { method: 'POST', body: fd });
+        try {
+          const res = await apiJson('/api/documents/upload', { method: 'POST', body: fd });
+          uploadedCount += 1;
+          if (files.length === 1) {
+            setBanner({
+              type: res.document.status === 'needs_review' ? 'warn' : 'ok',
+              text: `Uploaded ${res.document.original_filename} — status: ${res.document.status.replace('_', ' ')}.`,
+            });
+          }
+        } catch (err) {
+          failures.push(`${file.name}: ${err.message || 'Upload failed.'}`);
+        }
+      }
+      if (files.length > 1) {
+        const failNote = failures.length > 0 ? ` — ${failures.length} failed: ${failures.join('; ')}` : '';
         setBanner({
-          type: res.document.status === 'needs_review' ? 'warn' : 'ok',
-          text: `Uploaded ${res.document.original_filename} — status: ${res.document.status.replace('_', ' ')}.`,
-        });
-      } else {
-        const fd = new FormData();
-        for (const f of files) fd.append('files', f);
-        fd.append('client_id', String(clientId));
-        fd.append('financial_year_id', String(fyId));
-        const res = await apiJson('/api/documents/bulk-upload', { method: 'POST', body: fd });
-        const failNote =
-          res.failed.length > 0 ? ` (${res.failed.length} failed)` : '';
-        setBanner({
-          type: res.failed.length > 0 ? 'warn' : 'ok',
-          text: `Bulk upload complete: ${res.uploaded.length} processed${failNote}.`,
+          type: failures.length > 0 ? 'warn' : 'ok',
+          text: `Uploaded ${uploadedCount} of ${files.length} invoice(s)${failNote}.`,
         });
       }
       await refreshData();
@@ -154,6 +162,7 @@ export default function App() {
       setBanner({ type: 'error', text: err.message || 'Upload failed.' });
     } finally {
       setUploading(false);
+      setUploadProgress('');
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }
@@ -397,7 +406,9 @@ export default function App() {
                 onChange={(e) => handleUploadFiles(e.target.files)}
               />
               {uploading ? (
-                <strong>Extracting &amp; validating uploaded invoice(s)…</strong>
+                <strong>
+                  Uploading &amp; extracting invoice(s)… {uploadProgress && `(${uploadProgress})`}
+                </strong>
               ) : (
                 <>
                   <strong>Drop PDF or PNG invoices here</strong> or click to browse (single or bulk multi-file upload)

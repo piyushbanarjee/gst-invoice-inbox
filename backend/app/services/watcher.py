@@ -152,8 +152,6 @@ def _ingest_folder_files(
                 status=DocumentStatus.QUEUED,
                 uploaded_by=user.id,  # type: ignore[arg-type]
             )
-            session.add(doc)
-            session.flush()
             process_document(
                 session=session,
                 document=doc,

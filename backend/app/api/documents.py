@@ -132,8 +132,6 @@ async def _ingest_single_file(
         uploaded_by=user.id,  # type: ignore[arg-type]
     )
     try:
-        session.add(document)
-        session.flush()
         invoice, line_items, validation_results = await run_in_threadpool(
             process_document,
             session=session,

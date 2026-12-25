@@ -64,8 +64,6 @@ def _ingest_sample(
         status=DocumentStatus.QUEUED,
         uploaded_by=user_id,
     )
-    session.add(doc)
-    session.flush()
     invoice, _items, _vrs = process_document(
         session=session,
         document=doc,
