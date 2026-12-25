@@ -14,6 +14,15 @@ from app.schemas.api import ExcludedInvoiceItem, MonthlyRegisterResponse, Monthl
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
 MAX_TALLY_ROUND_OFF = Decimal("1.00")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_csv_cell(value: object) -> str:
+    """Escape spreadsheet formula-injection prefixes on string CSV cells."""
+    text = "" if value is None else str(value)
+    if text and text[0] in _CSV_FORMULA_PREFIXES:
+        return "'" + text
+    return text
 
 # Standard Tally ledger names created/referenced in exported purchase vouchers
 TALLY_CORE_LEDGERS: list[tuple[str, str]] = [
@@ -139,12 +148,12 @@ def build_csv(invoices: list[Invoice]) -> str:
     for inv in invoices:
         writer.writerow(
             [
-                inv.invoice_number or "",
-                inv.invoice_date.isoformat() if inv.invoice_date else "",
-                inv.supplier_name or "",
-                inv.supplier_gstin or "",
-                inv.buyer_gstin or "",
-                inv.place_of_supply or "",
+                _sanitize_csv_cell(inv.invoice_number or ""),
+                _sanitize_csv_cell(inv.invoice_date.isoformat() if inv.invoice_date else ""),
+                _sanitize_csv_cell(inv.supplier_name or ""),
+                _sanitize_csv_cell(inv.supplier_gstin or ""),
+                _sanitize_csv_cell(inv.buyer_gstin or ""),
+                _sanitize_csv_cell(inv.place_of_supply or ""),
                 f"{_q2(inv.taxable_value):.2f}",
                 f"{_q2(inv.cgst_amount):.2f}",
                 f"{_q2(inv.sgst_amount):.2f}",
@@ -370,7 +379,7 @@ def build_monthly_register_csv(register: MonthlyRegisterResponse) -> str:
     for row in [*register.months, register.grand_total]:
         writer.writerow(
             [
-                row.month,
+                _sanitize_csv_cell(row.month),
                 row.invoice_count,
                 f"{_q2(row.taxable_value):.2f}",
                 f"{_q2(row.cgst_amount):.2f}",
