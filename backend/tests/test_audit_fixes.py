@@ -286,7 +286,7 @@ def test_admin_client_fy_user_membership_endpoints(api_env: dict) -> None:
     u_resp = tc.post(
         "/api/users",
         headers=admin_hdr,
-        json={"email": "staff.c@ca-firm.local", "full_name": "Staff C", "password": "pw123", "role": "staff"},
+        json={"email": "staff.c@ca-firm.local", "full_name": "Staff C", "password": "strong-pw-123", "role": "staff"},
     )
     assert u_resp.status_code == 201, u_resp.text
     uid = u_resp.json()["id"]
@@ -298,7 +298,7 @@ def test_admin_client_fy_user_membership_endpoints(api_env: dict) -> None:
     )
     assert m_resp.status_code == 201, m_resp.text
 
-    staff_c_hdr = _login(tc, "staff.c@ca-firm.local", "pw123")
+    staff_c_hdr = _login(tc, "staff.c@ca-firm.local", "strong-pw-123")
     assert [c["id"] for c in tc.get("/api/clients", headers=staff_c_hdr).json()] == [cid]
 
 
