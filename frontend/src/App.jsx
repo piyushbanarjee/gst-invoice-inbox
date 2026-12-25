@@ -37,14 +37,38 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [banner, setBanner] = useState(null);
   const fileInputRef = useRef(null);
+  const activeClientRef = useRef(null);
+  const activeFyRef = useRef(null);
+  const refreshSeqRef = useRef(0);
+  const uploadSeqRef = useRef(0);
+  const viewSeqRef = useRef(0);
+
+  useEffect(() => {
+    activeClientRef.current = clientId;
+    activeFyRef.current = fyId;
+    refreshSeqRef.current += 1;
+  }, [clientId, fyId]);
 
   useEffect(() => {
     const onExpired = () => {
+      activeClientRef.current = null;
+      activeFyRef.current = null;
+      refreshSeqRef.current += 1;
+      uploadSeqRef.current += 1;
+      viewSeqRef.current += 1;
       setUser(null);
       setClients([]);
       setClientId(null);
+      setFinancialYears([]);
       setFyId(null);
       setSelectedInvoiceId(null);
+      setSummary(null);
+      setDocuments([]);
+      setFailedIngestions([]);
+      setAuditLogs([]);
+      setUploading(false);
+      setUploadProgress('');
+      setBanner(null);
     };
     window.addEventListener('gst-auth-expired', onExpired);
     return () => window.removeEventListener('gst-auth-expired', onExpired);
@@ -79,33 +103,62 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
+    if (user.must_change_password) {
+      setBanner(null);
+      return;
+    }
     loadClients().catch((err) => setBanner({ type: 'error', text: err.message }));
   }, [user, loadClients]);
 
   useEffect(() => {
-    if (!clientId) return;
+    if (!clientId) return undefined;
+    let cancelled = false;
     apiJson(`/api/clients/${clientId}/financial-years`)
       .then((list) => {
+        if (cancelled || activeClientRef.current !== clientId) return;
         setFinancialYears(list);
         setFyId(list.length > 0 ? list[0].id : null);
       })
-      .catch((err) => setBanner({ type: 'error', text: err.message }));
+      .catch((err) => {
+        if (cancelled || activeClientRef.current !== clientId) return;
+        setBanner({ type: 'error', text: err.message });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [clientId]);
 
   const refreshData = useCallback(async () => {
     if (!clientId || !fyId) return;
+    const cid = clientId;
+    const fid = fyId;
+    const seq = ++refreshSeqRef.current;
     try {
-      const qs = `client_id=${clientId}&financial_year_id=${fyId}`;
+      const qs = `client_id=${cid}&financial_year_id=${fid}`;
       const docQs = statusFilter ? `${qs}&status=${statusFilter}` : qs;
       const [sumData, docData, failedData] = await Promise.all([
         apiJson(`/api/dashboard/summary?${qs}`),
         apiJson(`/api/documents?${docQs}`),
-        apiJson(`/api/documents/failed?client_id=${clientId}`),
+        apiJson(`/api/documents/failed?client_id=${cid}`),
       ]);
+      if (
+        refreshSeqRef.current !== seq ||
+        activeClientRef.current !== cid ||
+        activeFyRef.current !== fid
+      ) {
+        return;
+      }
       setSummary(sumData);
       setDocuments(docData);
       setFailedIngestions(failedData);
     } catch (err) {
+      if (
+        refreshSeqRef.current !== seq ||
+        activeClientRef.current !== cid ||
+        activeFyRef.current !== fid
+      ) {
+        return;
+      }
       setBanner({ type: 'error', text: err.message });
     }
   }, [clientId, fyId, statusFilter]);
@@ -115,15 +168,39 @@ export default function App() {
   }, [refreshData]);
 
   useEffect(() => {
-    if (tab !== 'audit' || !clientId) return;
+    if (tab !== 'audit' || !clientId) return undefined;
+    let cancelled = false;
     apiJson(`/api/audit-logs?client_id=${clientId}`)
-      .then(setAuditLogs)
-      .catch((err) => setBanner({ type: 'error', text: err.message }));
+      .then((logs) => {
+        if (!cancelled && activeClientRef.current === clientId) setAuditLogs(logs);
+      })
+      .catch((err) => {
+        if (!cancelled && activeClientRef.current === clientId) {
+          setBanner({ type: 'error', text: err.message });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [tab, clientId]);
 
   async function handleUploadFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0 || !clientId || !fyId) return;
+    const uploadClientId = clientId;
+    const uploadFyId = fyId;
+    const uploadToken = ++uploadSeqRef.current;
+    const viewToken = viewSeqRef.current;
+    const isCurrentUpload = () => uploadSeqRef.current === uploadToken;
+    const isStillActive = () =>
+      isCurrentUpload() &&
+      activeClientRef.current === uploadClientId &&
+      activeFyRef.current === uploadFyId;
+    const showBanner = (nextBanner) => {
+      if (isStillActive() && viewSeqRef.current === viewToken) {
+        setBanner(nextBanner);
+      }
+    };
     setUploading(true);
     setUploadProgress(`0 / ${files.length}`);
     setBanner(null);
@@ -131,40 +208,75 @@ export default function App() {
     const failures = [];
     try {
       for (let i = 0; i < files.length; i += 1) {
+        if (!isStillActive()) break;
         const file = files[i];
         setUploadProgress(`${i + 1} / ${files.length}: ${file.name}`);
         const fd = new FormData();
         fd.append('file', file);
-        fd.append('client_id', String(clientId));
-        fd.append('financial_year_id', String(fyId));
+        fd.append('client_id', String(uploadClientId));
+        fd.append('financial_year_id', String(uploadFyId));
         try {
           const res = await apiJson('/api/documents/upload', { method: 'POST', body: fd });
+          if (!isStillActive()) break;
           uploadedCount += 1;
           if (files.length === 1) {
-            setBanner({
+            showBanner({
               type: res.document.status === 'needs_review' ? 'warn' : 'ok',
               text: `Uploaded ${res.document.original_filename} — status: ${res.document.status.replace('_', ' ')}.`,
             });
           }
         } catch (err) {
+          if (!isStillActive()) break;
           failures.push(`${file.name}: ${err.message || 'Upload failed.'}`);
         }
       }
+      if (!isStillActive()) return;
       if (files.length > 1) {
         const failNote = failures.length > 0 ? ` — ${failures.length} failed: ${failures.join('; ')}` : '';
-        setBanner({
+        showBanner({
           type: failures.length > 0 ? 'warn' : 'ok',
           text: `Uploaded ${uploadedCount} of ${files.length} invoice(s)${failNote}.`,
         });
       }
       await refreshData();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message || 'Upload failed.' });
+      showBanner({ type: 'error', text: err.message || 'Upload failed.' });
     } finally {
-      setUploading(false);
-      setUploadProgress('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (isCurrentUpload()) {
+        setUploading(false);
+        setUploadProgress('');
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
+  }
+
+  function invalidateClientContext() {
+    activeFyRef.current = null;
+    refreshSeqRef.current += 1;
+    uploadSeqRef.current += 1;
+    setUploading(false);
+    setUploadProgress('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function switchTab(nextTab) {
+    viewSeqRef.current += 1;
+    setBanner(null);
+    setSelectedInvoiceId(null);
+    setTab(nextTab);
+  }
+
+  function openInvoice(invoiceId) {
+    viewSeqRef.current += 1;
+    setBanner(null);
+    setSelectedInvoiceId(invoiceId);
+  }
+
+  function closeInvoice() {
+    viewSeqRef.current += 1;
+    setBanner(null);
+    setSelectedInvoiceId(null);
+    refreshData();
   }
 
   function handleLogout() {
@@ -172,9 +284,22 @@ export default function App() {
     setUser(null);
     setClients([]);
     setClientId(null);
+    setFinancialYears([]);
     setFyId(null);
     setSelectedInvoiceId(null);
+    setSummary(null);
+    setDocuments([]);
+    setFailedIngestions([]);
+    setAuditLogs([]);
     setTab('dashboard');
+    setBanner(null);
+    setUploading(false);
+    setUploadProgress('');
+    activeClientRef.current = null;
+    activeFyRef.current = null;
+    refreshSeqRef.current += 1;
+    uploadSeqRef.current += 1;
+    viewSeqRef.current += 1;
   }
 
   if (authChecking) {
@@ -186,14 +311,24 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginView onLogin={setUser} />;
+    return (
+      <LoginView
+        onLogin={(nextUser) => {
+          setBanner(null);
+          setUser(nextUser);
+        }}
+      />
+    );
   }
 
   if (user.must_change_password) {
     return (
       <ChangePasswordView
         user={user}
-        onChanged={(updated) => setUser(updated)}
+        onChanged={(updated) => {
+          setBanner(null);
+          setUser(updated);
+        }}
         onLogout={handleLogout}
       />
     );
@@ -212,8 +347,20 @@ export default function App() {
             aria-label="Select Client"
             value={clientId ?? ''}
             onChange={(e) => {
-              setClientId(Number(e.target.value));
+              const nextClientId = Number(e.target.value);
+              activeClientRef.current = nextClientId;
+              activeFyRef.current = null;
+              invalidateClientContext();
+              setClientId(nextClientId);
+              setFinancialYears([]);
+              setFyId(null);
               setSelectedInvoiceId(null);
+              setSummary(null);
+              setDocuments([]);
+              setFailedIngestions([]);
+              setAuditLogs([]);
+              setBanner(null);
+              viewSeqRef.current += 1;
             }}
           >
             {clients.map((c) => (
@@ -226,7 +373,19 @@ export default function App() {
           <select
             aria-label="Select Financial Year"
             value={fyId ?? ''}
-            onChange={(e) => setFyId(Number(e.target.value))}
+            onChange={(e) => {
+              const nextFyId = Number(e.target.value);
+              invalidateClientContext();
+              activeFyRef.current = nextFyId;
+              setFyId(nextFyId);
+              setSelectedInvoiceId(null);
+              setSummary(null);
+              setDocuments([]);
+              setFailedIngestions([]);
+              setAuditLogs([]);
+              setBanner(null);
+              viewSeqRef.current += 1;
+            }}
           >
             {financialYears.map((fy) => (
               <option key={fy.id} value={fy.id}>
@@ -245,38 +404,26 @@ export default function App() {
       <nav className="nav-bar">
         <button
           className={`nav-tab ${tab === 'dashboard' && !selectedInvoiceId ? 'active' : ''}`}
-          onClick={() => {
-            setSelectedInvoiceId(null);
-            setTab('dashboard');
-          }}
+          onClick={() => switchTab('dashboard')}
         >
           Dashboard &amp; Queue
         </button>
         <button
           className={`nav-tab ${tab === 'exports' && !selectedInvoiceId ? 'active' : ''}`}
-          onClick={() => {
-            setSelectedInvoiceId(null);
-            setTab('exports');
-          }}
+          onClick={() => switchTab('exports')}
         >
           Exports &amp; Register
         </button>
         <button
           className={`nav-tab ${tab === 'audit' && !selectedInvoiceId ? 'active' : ''}`}
-          onClick={() => {
-            setSelectedInvoiceId(null);
-            setTab('audit');
-          }}
+          onClick={() => switchTab('audit')}
         >
           Audit Log
         </button>
         {user.role === 'admin' && (
           <button
             className={`nav-tab ${tab === 'admin' && !selectedInvoiceId ? 'active' : ''}`}
-            onClick={() => {
-              setSelectedInvoiceId(null);
-              setTab('admin');
-            }}
+            onClick={() => switchTab('admin')}
           >
             Admin
           </button>
@@ -293,10 +440,7 @@ export default function App() {
         {selectedInvoiceId ? (
           <ReviewView
             invoiceId={selectedInvoiceId}
-            onBack={() => {
-              setSelectedInvoiceId(null);
-              refreshData();
-            }}
+            onBack={closeInvoice}
             onChanged={refreshData}
           />
         ) : tab === 'admin' && user.role === 'admin' ? (
@@ -304,6 +448,7 @@ export default function App() {
             clients={clients}
             selectedClientId={clientId}
             onClientsChanged={loadClients}
+            currentUser={user}
           />
         ) : tab === 'exports' ? (
           <ExportsView clientId={clientId} financialYearId={fyId} />
@@ -493,7 +638,7 @@ export default function App() {
                           {doc.invoice_id && (
                             <button
                               className="btn"
-                              onClick={() => setSelectedInvoiceId(doc.invoice_id)}
+                              onClick={() => openInvoice(doc.invoice_id)}
                             >
                               Review
                             </button>

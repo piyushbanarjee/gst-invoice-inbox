@@ -1,7 +1,12 @@
 {
   "total": 15,
-  "routed_to_needs_review": 0,
+  "routed_to_needs_review": 3,
   "overall": {
+    "supplier_name": {
+      "hits": 12,
+      "total": 15,
+      "pct": 80.0
+    },
     "supplier_gstin": {
       "hits": 15,
       "total": 15,
@@ -67,6 +72,7 @@
     "layout_a_swapped_corp": {
       "count": 5,
       "hits": {
+        "supplier_name": 2,
         "supplier_gstin": 5,
         "buyer_gstin": 5,
         "invoice_number": 5,
@@ -84,6 +90,7 @@
     "layout_b_vertical_mono": {
       "count": 5,
       "hits": {
+        "supplier_name": 5,
         "supplier_gstin": 5,
         "buyer_gstin": 5,
         "invoice_number": 5,
@@ -101,6 +108,7 @@
     "layout_c_retail_trader": {
       "count": 5,
       "hits": {
+        "supplier_name": 5,
         "supplier_gstin": 5,
         "buyer_gstin": 5,
         "invoice_number": 5,
@@ -120,20 +128,32 @@
     {
       "file": "layout_a_swapped_corp_1.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [],
-      "failed_error_rules": []
+      "misses": [
+        "supplier_name (exp=Orion Packaging LLP, got=None)"
+      ],
+      "failed_error_rules": [
+        "SUPPLIER_NAME_REQUIRED"
+      ]
     },
     {
       "file": "layout_a_swapped_corp_2.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [],
-      "failed_error_rules": []
+      "misses": [
+        "supplier_name (exp=Bharat Steel Works, got=None)"
+      ],
+      "failed_error_rules": [
+        "SUPPLIER_NAME_REQUIRED"
+      ]
     },
     {
       "file": "layout_a_swapped_corp_3.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [],
-      "failed_error_rules": []
+      "misses": [
+        "supplier_name (exp=Southern Freight Co, got=None)"
+      ],
+      "failed_error_rules": [
+        "SUPPLIER_NAME_REQUIRED"
+      ]
     },
     {
       "file": "layout_a_swapped_corp_4.png",

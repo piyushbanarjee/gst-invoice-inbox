@@ -80,7 +80,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `WATCH_FOLDER_FY_ID` | *(latest FY)* | Target financial year ID for auto-ingested files |
 | `WATCH_FOLDER_USER_EMAIL` | *(active admin fallback)* | Explicit active user attributed to watched-folder uploads |
 
-Processed watched-folder files are moved to each inbox folder's `processed/` directory (failures move to `failed/` and are recorded in `FailedIngestion`, visible via `GET /api/documents/failed` and in the UI) so they are never re-ingested. Watched-folder files are limited to 20 MB each. Bulk uploads accept at most 10 files and 100 MB total.
+Processed watched-folder files are moved to each inbox folder's `processed/` directory (failures move to `failed/` and are recorded in `FailedIngestion`, visible via `GET /api/documents/failed` and in the UI) so they are never re-ingested. Watched-folder files are limited to 20 MB each. In Docker, the host `./watch_inbox/` directory is mounted at `/data/watch_inbox` (and is git-ignored); place per-client subfolders such as `./watch_inbox/<client_id>/` there. Bulk uploads accept at most 10 files and 100 MB total.
 
 ### Local Ollama Setup (Optional)
 
@@ -106,7 +106,7 @@ The extractor calls `POST {OLLAMA_BASE_URL}/api/generate` with `format: Extracte
 3. **Upload** single or multiple PDF/PNG invoices via the drag-and-drop zone (`POST /api/documents/upload` or `POST /api/documents/bulk-upload`).
 4. **Review & Fix:** Open any invoice from the queue for a split-pane view:
    - Left: authenticated original PDF or PNG preview.
-   - Right: plain-English GST validation banners, editable fields (`Save & Re-validate` logs every changed field to `AuditLog` and re-runs all 13 validation checks), `Approve` / `Reject`, Line Items, and inline Audit Trail.
+   - Right: plain-English GST validation banners, editable fields (`Save & Re-validate` logs every changed field to `AuditLog` and re-runs all 14 validation checks), `Approve` / `Reject`, Line Items, and inline Audit Trail.
 5. **Verify Client Isolation:** Sign in as `staff.a@ca-firm.local` — only Client A appears, and direct API calls for Client B return `403`.
 6. **Export (Approved Invoices Only):** Open **Exports & Register** to download:
    - Approved invoices **CSV** (`/api/exports/csv`)
@@ -121,14 +121,19 @@ These scores use a generated benchmark and do not represent performance across v
 
 Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py` (full report in [reports/extraction_accuracy.md](reports/extraction_accuracy.md) and [reports/extraction_accuracy.json](reports/extraction_accuracy.json)):
 
-- **PDFs (100):** `100.0%` across all 12 extracted fields.
-- **PNGs (50, tilted/noisy/blurred OCR, deskewed):** `100.0%` on `buyer_gstin`, `invoice_date`, `place_of_supply`, `taxable_value`, `cgst_amount`, `sgst_amount`, `round_off`, `total_amount`; `98.0%` on `invoice_number`; `96.0%` on `igst_amount`; `90.0%` on `line_count`; `82.0%` on `supplier_gstin`.
+- **PDFs (100):** `100.0%` across all 13 extracted fields (including `supplier_name`).
+- **PNGs (50, tilted/noisy/blurred OCR, deskewed):** `100.0%` on `supplier_name`, `buyer_gstin`, `invoice_date`, `place_of_supply`, `taxable_value`, `cgst_amount`, `sgst_amount`, `round_off`, `total_amount`; `98.0%` on `invoice_number`; `96.0%` on `igst_amount`; `90.0%` on `line_count`; `82.0%` on `supplier_gstin`.
 - **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5 — overridable `WARNING` for bill-to/ship-to), and `DUPLICATE_INVOICE` (5/5).
 - **Clean false-positive error flags:** `10/110` (`GSTIN_FORMAT`: 8, `GSTIN_CHECKSUM`: 8, `GRAND_TOTAL`: 1, `LINE_TO_HEADER_TAX`: 1, `TAX_SPLIT`: 0 — all genuine OCR character misreads on noisy PNGs).
 
-### Unseen-Layout Benchmark (15 Invoices)
+### Alternate-Layout Benchmark (15 Invoices)
 
-`uv --directory backend run python ../scripts/evaluate_unseen.py` evaluates 3 different invoice layouts (swapped buyer/supplier columns, vertical monochrome `DD/MM/YYYY`, and retail/trader labels). See [reports/unseen_layout_accuracy.md](reports/unseen_layout_accuracy.md) — after adding generic Indian invoice label aliases (no layout-specific hardcoding, no LLM), accuracy rose from partial extraction (with `15/15` safely caught by validation) to **`15/15 (100.0%)`** across all 12 fields. Note: the benchmark was re-tested after adding these aliases, so it is no longer a strictly unseen holdout; real-world vendor PDFs with more complex layouts still require human review and/or the optional Ollama adapter.
+`uv --directory backend run python ../scripts/evaluate_unseen.py` evaluates 3 different invoice layouts (swapped buyer/supplier columns, vertical monochrome `DD/MM/YYYY`, and retail/trader labels). See [reports/unseen_layout_accuracy.md](reports/unseen_layout_accuracy.md) for the exact measured numbers. These layouts were originally generated as alternate templates and were re-tested after adding generic Indian invoice label aliases (no layout-specific hardcoding, no LLM), so this is not a strictly unseen holdout. Measured results:
+
+- **`supplier_name`:** `12/15 (80.0%)` overall — Layout A `2/5 (40%)`, Layout B `5/5 (100%)`, Layout C `5/5 (100%)`. Missing supplier names (the 3 swapped two-column PDFs) are left `None` instead of returning buyer names or table headers, and `SUPPLIER_NAME_REQUIRED` routes those `3/15` invoices to `needs_review`.
+- **All other 12 fields:** `15/15 (100.0%)` each across the 15 invoices.
+
+These alternate templates still expose column-order/label gaps in the deterministic regex parser for real-world vendor PDFs; human review and/or the optional Ollama adapter remains necessary.
 
 ## Deployment limitations
 

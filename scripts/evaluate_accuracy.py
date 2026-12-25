@@ -37,6 +37,7 @@ REPORT_JSON_PATH = REPORTS_DIR / "extraction_accuracy.json"
 REPORT_MD_PATH = REPORTS_DIR / "extraction_accuracy.md"
 
 FIELDS = [
+    "supplier_name",
     "supplier_gstin",
     "buyer_gstin",
     "invoice_number",

@@ -1,7 +1,8 @@
-"""Generate and evaluate 15 unseen-layout GST invoices across 3 distinct layouts.
+"""Generate and evaluate 15 custom alternate-layout GST invoices across 3 distinct layouts.
 
-Layouts intentionally differ from scripts/generate_samples.py to measure honest
-out-of-distribution generalization without overfitting the deterministic parser.
+These layouts were generated separately from scripts/generate_samples.py to probe
+generalization beyond the main benchmark. They were re-tested after adding generic
+Indian invoice label aliases, so they are not a strictly unseen holdout.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ REPORT_MD_PATH = REPO_ROOT / "reports" / "unseen_layout_accuracy.md"
 REPORT_JSON_PATH = REPO_ROOT / "reports" / "unseen_layout_accuracy.json"
 
 FIELDS = [
+    "supplier_name",
     "supplier_gstin",
     "buyer_gstin",
     "invoice_number",
@@ -363,15 +365,15 @@ def evaluate() -> dict[str, Any]:
 def _render_md(report: dict[str, Any]) -> str:
     layouts = list(report["by_layout"].keys())
     lines = [
-        "# Unseen-Layout Benchmark Report (15 Invoices)",
+        "# Alternate-Layout Benchmark Report (15 Invoices)",
         "",
-        "Honest out-of-distribution test measuring the deterministic regex/layout parser (no LLM, no layout-specific memorization) against 3 completely different invoice templates:",
+        "Re-tested benchmark measuring the deterministic regex/layout parser (no LLM, no layout-specific memorization) against 3 distinct invoice templates. These layouts were generated separately from the main 150-invoice benchmark, then re-tested after adding generic Indian invoice label aliases, so this is not a strictly unseen holdout:",
         "",
         "1. **`layout_a_swapped_corp`** (3 PDF, 2 PNG): Swapped **Buyer on Left / Supplier on Right**, `Tax Invoice No`, `Bill Date`, `Supply State`, `Subtotal (Taxable)`, `CGST @9%`, `Rounding`, `Grand Total (INR)`.",
         "2. **`layout_b_vertical_mono`** (3 PDF, 2 PNG): Single-column vertical layout, `DD/MM/YYYY` dates, `Seller GSTN` / `Buyer GSTN`, `Net Taxable`, `Central Tax`, `State Tax`, `Integrated Tax`, `Invoice Total`.",
         "3. **`layout_c_retail_trader`** (3 PDF, 2 PNG): `Bill No.`, `Dated`, `PoS`, `GST Reg`, `Total Before Tax`, `Adj`, `Payable Amount (INR)`.",
         "",
-        f"- **Safety net check:** `{report['routed_to_needs_review']}/{report['total']}` invoices with extraction gaps were safely caught by validation (`needs_review` instead of silently passing).",
+        f"- **Validation routing:** `{report['routed_to_needs_review']}/{report['total']}` invoices were routed to `needs_review` by blocking validation rules (including `SUPPLIER_NAME_REQUIRED` for missing supplier names) instead of passing silently.",
         "",
         "## Field-Level Accuracy by Layout",
         "",
@@ -388,11 +390,19 @@ def _render_md(report: dict[str, Any]) -> str:
         lines.append(f"| `{f}` | {' | '.join(row_cells)} | {ov['hits']}/{ov['total']} ({ov['pct']:.1f}%) |")
 
     lines.extend(["", "## Interpretation", ""])
-    lines.append(
-        "- Unlike the in-distribution 150-invoice benchmark (100% PDF), unseen vendor templates naturally expose alias and column-order gaps in a pure regex parser."
+    sup_total = report["overall"]["supplier_name"]
+    layout_sup = ", ".join(
+        f"{lay} {report['by_layout'][lay]['hits']['supplier_name']}/{report['by_layout'][lay]['count']}"
+        for lay in layouts
     )
     lines.append(
-        "- Because the strict validator requires `REQUIRED_FIELDS`, `BUYER_GSTIN_MATCH`, `FY_DATE_RANGE`, and arithmetic reconciliation, imperfectly parsed unseen invoices are safely routed to `needs_review` rather than silently approved."
+        f"- `supplier_name` scored `{sup_total['hits']}/{sup_total['total']} ({sup_total['pct']:.1f}%)` overall ({layout_sup}); the other 12 fields scored `15/15 (100.0%)`. Missing supplier names (e.g. swapped two-column PDF party blocks whose name is not directly below a supplier label) are left `None` rather than guessed from buyer names or table headers."
+    )
+    lines.append(
+        "- Unlike the main 150-invoice benchmark (100% PDF fields), these alternate vendor templates still expose alias and column-order gaps in a pure regex parser; the supplier-name field is scored here so missing extractions are visible."
+    )
+    lines.append(
+        "- Because the strict validator requires `SUPPLIER_NAME_REQUIRED`, `REQUIRED_FIELDS`, `BUYER_GSTIN_MATCH`, `FY_DATE_RANGE`, and arithmetic reconciliation, imperfectly parsed invoices are safely routed to `needs_review` rather than silently approved."
     )
     lines.append(
         "- Enabling the optional Ollama structured-extraction adapter (`OLLAMA_BASE_URL` / `OLLAMA_MODEL`) is the intended path for handling arbitrary third-party vendor templates in production."

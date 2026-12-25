@@ -2,12 +2,13 @@
 
 - **Dataset:** 150 synthetic GST invoices (100 PDFs + 50 tilted/noisy PNGs)
 - **Pipeline mode:** Deterministic regex/layout parser + PyMuPDF / Tesseract OCR (no LLM)
-- **Runtime:** 46.94s
+- **Runtime:** 48.24s
 
 ## Field-Level Extraction Accuracy
 
 | Field | PDFs (100) | PNGs (50) | Overall (150) |
 | --- | ---: | ---: | ---: |
+| `supplier_name` | 100/100 (100.0%) | 50/50 (100.0%) | 150/150 (100.0%) |
 | `supplier_gstin` | 100/100 (100.0%) | 41/50 (82.0%) | 141/150 (94.0%) |
 | `buyer_gstin` | 100/100 (100.0%) | 50/50 (100.0%) | 150/150 (100.0%) |
 | `invoice_number` | 100/100 (100.0%) | 49/50 (98.0%) | 149/150 (99.3%) |

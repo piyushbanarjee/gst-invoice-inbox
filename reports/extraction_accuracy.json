@@ -1,10 +1,15 @@
 {
   "total_invoices": 150,
-  "elapsed_seconds": 46.94,
+  "elapsed_seconds": 48.24,
   "field_accuracy": {
     "pdf": {
       "count": 100,
       "fields": {
+        "supplier_name": {
+          "hits": 100,
+          "total": 100,
+          "accuracy_pct": 100.0
+        },
         "supplier_gstin": {
           "hits": 100,
           "total": 100,
@@ -70,6 +75,11 @@
     "image": {
       "count": 50,
       "fields": {
+        "supplier_name": {
+          "hits": 50,
+          "total": 50,
+          "accuracy_pct": 100.0
+        },
         "supplier_gstin": {
           "hits": 41,
           "total": 50,
@@ -135,6 +145,11 @@
     "overall": {
       "count": 150,
       "fields": {
+        "supplier_name": {
+          "hits": 150,
+          "total": 150,
+          "accuracy_pct": 100.0
+        },
         "supplier_gstin": {
           "hits": 141,
           "total": 150,
