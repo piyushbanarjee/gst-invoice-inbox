@@ -59,6 +59,20 @@ export async function downloadFile(path, fallbackFilename) {
   const disposition = res.headers.get('Content-Disposition') || '';
   const match = disposition.match(/filename="?([^"]+)"?/i);
   const filename = match ? match[1] : fallbackFilename;
+
+  let excludedInvoices = [];
+  const rawExcluded = res.headers.get('X-Excluded-Invoices');
+  if (rawExcluded) {
+    try {
+      excludedInvoices = JSON.parse(rawExcluded);
+    } catch {
+      excludedInvoices = [];
+    }
+  }
+  const approvedCount = Number(res.headers.get('X-Approved-Count') ?? 0);
+  const exportedCount = Number(res.headers.get('X-Exported-Count') ?? 0);
+  const excludedCount = Number(res.headers.get('X-Excluded-Count') ?? 0);
+
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -68,4 +82,6 @@ export async function downloadFile(path, fallbackFilename) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+
+  return { filename, approvedCount, exportedCount, excludedCount, excludedInvoices };
 }

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import re
 from typing import Optional
@@ -8,6 +9,8 @@ from sqlmodel import Session, select
 
 from app.models.entities import (
     Client,
+    Document,
+    DocumentStatus,
     FinancialYear,
     Invoice,
     LineItem,
@@ -370,6 +373,12 @@ def _check_grand_total(invoice: Invoice) -> ValidationResult:
     )
 
 
+def _utc_key(dt: Optional[datetime]) -> datetime:
+    if dt is None:
+        return datetime.max.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def _check_duplicate_invoice(
     invoice: Invoice, session: Optional[Session]
 ) -> ValidationResult:
@@ -386,23 +395,51 @@ def _check_duplicate_invoice(
             "invoice_number",
         )
 
-    stmt = select(Invoice).where(
-        Invoice.client_id == invoice.client_id,
-        Invoice.financial_year_id == invoice.financial_year_id,
-        func.upper(Invoice.supplier_gstin) == sup,
+    current_doc = (
+        session.get(Document, invoice.document_id)
+        if invoice.document_id is not None
+        else None
+    )
+    current_key = (
+        _utc_key(current_doc.created_at if current_doc is not None else None),
+        invoice.id if invoice.id is not None else float("inf"),
+    )
+
+    # Ignore REJECTED documents and only consider strictly EARLIER invoices as the original
+    stmt = (
+        select(Invoice, Document)
+        .join(Document, Invoice.document_id == Document.id)  # type: ignore[arg-type]
+        .where(
+            Invoice.client_id == invoice.client_id,
+            Invoice.financial_year_id == invoice.financial_year_id,
+            func.upper(Invoice.supplier_gstin) == sup,
+            Document.status != DocumentStatus.REJECTED,
+        )
     )
     if invoice.id is not None:
         stmt = stmt.where(Invoice.id != invoice.id)
 
-    duplicate = next((candidate for candidate in session.exec(stmt).all()
-                      if re.sub(r"[^A-Z0-9]", "", (candidate.invoice_number or "").upper()) == inv_no), None)
-    if duplicate is not None:
+    earlier_matches: list[tuple[tuple[datetime, int], Invoice]] = []
+    for candidate, cand_doc in session.exec(stmt).all():
+        cand_no = re.sub(r"[^A-Z0-9]", "", (candidate.invoice_number or "").upper())
+        if cand_no != inv_no:
+            continue
+        cand_key = (
+            _utc_key(cand_doc.created_at),
+            candidate.id if candidate.id is not None else 0,
+        )
+        if cand_key < current_key:
+            earlier_matches.append((cand_key, candidate))
+
+    if earlier_matches:
+        earlier_matches.sort(key=lambda pair: pair[0])
+        original = earlier_matches[0][1]
         return _result(
             invoice.id,
             "DUPLICATE_INVOICE",
             ValidationSeverity.ERROR,
             False,
-            f"Duplicate invoice '{inv_no}' from supplier GSTIN '{sup}' already exists in this financial year (invoice ID {duplicate.id}).",
+            f"Duplicate invoice '{inv_no}' from supplier GSTIN '{sup}' already exists in this financial year (original invoice ID {original.id}).",
             "invoice_number",
         )
 

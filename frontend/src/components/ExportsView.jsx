@@ -10,6 +10,7 @@ function money(val) {
 
 export default function ExportsView({ clientId, financialYearId }) {
   const [register, setRegister] = useState(null);
+  const [lastExport, setLastExport] = useState(null);
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState('');
 
@@ -27,7 +28,8 @@ export default function ExportsView({ clientId, financialYearId }) {
     setDownloading(kind);
     setError('');
     try {
-      await downloadFile(path, fallback);
+      const meta = await downloadFile(path, fallback);
+      setLastExport(meta);
     } catch (err) {
       setError(err.message || 'Download failed.');
     } finally {
@@ -82,6 +84,74 @@ export default function ExportsView({ clientId, financialYearId }) {
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
+
+      {lastExport && (
+        <div className={`alert ${lastExport.excludedCount > 0 ? 'alert-warn' : 'alert-ok'}`}>
+          Downloaded <strong>{lastExport.filename}</strong> — Approved:{' '}
+          <strong>{lastExport.approvedCount}</strong> | Exported:{' '}
+          <strong>{lastExport.exportedCount}</strong> | Excluded:{' '}
+          <strong>{lastExport.excludedCount}</strong>
+          {lastExport.excludedInvoices?.length > 0 && (
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {lastExport.excludedInvoices.map((ex) => (
+                <li key={ex.invoice_id}>
+                  <strong>{ex.invoice_number || `Invoice #${ex.invoice_id}`}</strong>
+                  {ex.supplier_name ? ` (${ex.supplier_name})` : ''}: {ex.reasons.join(', ')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {register && (
+        <div className="card">
+          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span>
+              <strong>Approved:</strong> {register.approved_count}
+            </span>
+            <span style={{ color: 'var(--ok)' }}>
+              <strong>Exported:</strong> {register.exported_count}
+            </span>
+            <span style={{ color: register.excluded_count > 0 ? 'var(--warn)' : 'var(--muted)' }}>
+              <strong>Excluded:</strong> {register.excluded_count}
+            </span>
+            <span className="muted" style={{ fontSize: 12 }}>
+              (Approved = Exported + Excluded)
+            </span>
+          </div>
+
+          {register.excluded_invoices?.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <div className="alert alert-warn" style={{ marginBottom: 8 }}>
+                {register.excluded_invoices.length} approved invoice(s) were excluded from export due to validation issues:
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Invoice No.</th>
+                    <th>Supplier</th>
+                    <th className="num">Total</th>
+                    <th>Exclusion Reason(s)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {register.excluded_invoices.map((ex) => (
+                    <tr key={ex.invoice_id}>
+                      <td>{ex.invoice_number || `#${ex.invoice_id}`}</td>
+                      <td>{ex.supplier_name || '-'}</td>
+                      <td className="num">Rs. {money(ex.total_amount)}</td>
+                      <td style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                        {ex.reasons.join(', ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Monthly Purchase Register</h3>

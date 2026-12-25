@@ -1,5 +1,6 @@
 from collections import defaultdict
 import csv
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 import io
 import logging
@@ -8,7 +9,7 @@ import xml.etree.ElementTree as ET
 from sqlmodel import Session, select
 
 from app.models.entities import Client, Document, DocumentStatus, Invoice, LineItem, ValidationSeverity
-from app.schemas.api import MonthlyRegisterResponse, MonthlyRegisterRow
+from app.schemas.api import ExcludedInvoiceItem, MonthlyRegisterResponse, MonthlyRegisterRow
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
@@ -28,9 +29,22 @@ def _q2(value: Decimal) -> Decimal:
     return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def get_approved_invoices(
-    session: Session, client_id: int, financial_year_id: int
-) -> list[Invoice]:
+@dataclass
+class ExportBatch:
+    approved_count: int
+    exported: list[Invoice]
+    excluded: list[ExcludedInvoiceItem]
+
+
+def evaluate_export_batch(
+    session: Session,
+    client_id: int,
+    financial_year_id: int,
+    for_tally: bool = False,
+) -> ExportBatch:
+    """Partition all APPROVED invoices into exported vs excluded with exact reasons."""
+    from app.services.gst_validator import validate_invoice
+
     stmt = (
         select(Invoice)
         .join(Document, Invoice.document_id == Document.id)  # type: ignore[arg-type]
@@ -38,22 +52,69 @@ def get_approved_invoices(
             Invoice.client_id == client_id,
             Invoice.financial_year_id == financial_year_id,
             Document.status == DocumentStatus.APPROVED,
-            Invoice.is_duplicate == False,  # noqa: E712
         )
         .order_by(Invoice.invoice_date, Invoice.id)
     )
-    from app.services.gst_validator import validate_invoice
-
     approved = list(session.exec(stmt).all())
-    eligible: list[Invoice] = []
+    exported: list[Invoice] = []
+    excluded: list[ExcludedInvoiceItem] = []
+
     for invoice in approved:
-        items = session.exec(select(LineItem).where(LineItem.invoice_id == invoice.id).order_by(LineItem.id)).all()
+        reasons: list[str] = []
+        if invoice.is_duplicate:
+            reasons.append("DUPLICATE_INVOICE")
+
+        items = session.exec(
+            select(LineItem)
+            .where(LineItem.invoice_id == invoice.id)
+            .order_by(LineItem.id)
+        ).all()
         results = validate_invoice(invoice, items, session=session)
-        if not invoice.is_duplicate and not any(not result.passed and result.severity == ValidationSeverity.ERROR for result in results):
-            eligible.append(invoice)
+        for res in results:
+            if not res.passed and res.severity == ValidationSeverity.ERROR:
+                if res.rule_code not in reasons:
+                    reasons.append(res.rule_code)
+
+        if for_tally:
+            taxable = _q2(invoice.taxable_value)
+            cgst = _q2(invoice.cgst_amount)
+            sgst = _q2(invoice.sgst_amount)
+            igst = _q2(invoice.igst_amount)
+            total = _q2(invoice.total_amount)
+            diff = _q2(total - (taxable + cgst + sgst + igst))
+            if abs(diff) > MAX_TALLY_ROUND_OFF:
+                reasons.append(f"UNBALANCED_TALLY_VOUCHER (diff={diff})")
+
+        if reasons:
+            logger.warning(
+                "Excluding approved invoice %s from export: %s",
+                invoice.id,
+                ", ".join(reasons),
+            )
+            excluded.append(
+                ExcludedInvoiceItem(
+                    invoice_id=invoice.id,  # type: ignore[arg-type]
+                    document_id=invoice.document_id,
+                    invoice_number=invoice.invoice_number,
+                    supplier_name=invoice.supplier_name,
+                    total_amount=_q2(invoice.total_amount),
+                    reasons=reasons,
+                )
+            )
         else:
-            logger.warning("Skipping invoice %s from export because current validation fails.", invoice.id)
-    return eligible
+            exported.append(invoice)
+
+    return ExportBatch(
+        approved_count=len(approved),
+        exported=exported,
+        excluded=excluded,
+    )
+
+
+def get_approved_invoices(
+    session: Session, client_id: int, financial_year_id: int
+) -> list[Invoice]:
+    return evaluate_export_batch(session, client_id, financial_year_id).exported
 
 
 def build_csv(invoices: list[Invoice]) -> str:
@@ -217,8 +278,16 @@ def build_tally_xml(invoices: list[Invoice], client: Client) -> bytes:
 
 
 def build_monthly_register(
-    invoices: list[Invoice], client_id: int, financial_year_id: int
+    invoices: list[Invoice],
+    client_id: int,
+    financial_year_id: int,
+    approved_count: int | None = None,
+    excluded: list[ExcludedInvoiceItem] | None = None,
 ) -> MonthlyRegisterResponse:
+    excluded_list = list(excluded) if excluded is not None else []
+    total_approved = (
+        approved_count if approved_count is not None else len(invoices) + len(excluded_list)
+    )
     buckets: dict[str, list[Invoice]] = defaultdict(list)
     for inv in invoices:
         key = inv.invoice_date.strftime("%Y-%m") if inv.invoice_date else "unknown"
@@ -274,6 +343,10 @@ def build_monthly_register(
     return MonthlyRegisterResponse(
         client_id=client_id,
         financial_year_id=financial_year_id,
+        approved_count=total_approved,
+        exported_count=len(invoices),
+        excluded_count=len(excluded_list),
+        excluded_invoices=excluded_list,
         months=rows,
         grand_total=grand_row,
     )

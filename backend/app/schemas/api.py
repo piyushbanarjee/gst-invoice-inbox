@@ -216,6 +216,15 @@ class InvoiceDetailResponse(BaseModel):
     audit_logs: list[AuditLogRead]
 
 
+class ExcludedInvoiceItem(BaseModel):
+    invoice_id: int
+    document_id: int
+    invoice_number: Optional[str] = None
+    supplier_name: Optional[str] = None
+    total_amount: Decimal
+    reasons: list[str] = Field(default_factory=list)
+
+
 class MonthlyRegisterRow(BaseModel):
     month: str
     invoice_count: int
@@ -230,5 +239,9 @@ class MonthlyRegisterRow(BaseModel):
 class MonthlyRegisterResponse(BaseModel):
     client_id: int
     financial_year_id: int
+    approved_count: int = 0
+    exported_count: int = 0
+    excluded_count: int = 0
+    excluded_invoices: list[ExcludedInvoiceItem] = Field(default_factory=list)
     months: list[MonthlyRegisterRow] = Field(default_factory=list)
     grand_total: MonthlyRegisterRow
