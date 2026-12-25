@@ -358,25 +358,67 @@ def approve_invoice(
             detail="Cannot approve invoice: supplier_name is missing or blank.",
         )
 
-    failed_rules = session.exec(
-        select(ValidationResult).where(
-            ValidationResult.invoice_id == invoice.id,
-            ValidationResult.passed == False,  # noqa: E712
-        )
-    ).all()
+    # Always re-run validation immediately before approval so duplicate keys or
+    # other invoice edits made after the last save cannot bypass the gate.
+    line_items = list(
+        session.exec(
+            select(LineItem)
+            .where(LineItem.invoice_id == invoice.id)
+            .order_by(LineItem.id)
+        ).all()
+    )
+    session.exec(
+        delete(ValidationResult).where(ValidationResult.invoice_id == invoice.id)  # type: ignore[arg-type]
+    )
+    new_results = gst_validator.validate_invoice(
+        invoice=invoice, line_items=line_items, session=session
+    )
+    has_duplicate = False
+    has_issue = False
+    for vr in new_results:
+        vr.invoice_id = invoice.id  # type: ignore[assignment]
+        if vr.rule_code == "DUPLICATE_INVOICE" and not vr.passed:
+            has_duplicate = True
+        if not vr.passed:
+            has_issue = True
+        session.add(vr)
+    invoice.is_duplicate = has_duplicate
+    session.add(invoice)
+
+    failed_rules = [vr for vr in new_results if not vr.passed]
     failed_codes = sorted(
         {vr.rule_code for vr in failed_rules if vr.severity == ValidationSeverity.ERROR}
     )
     if invoice.is_duplicate and "DUPLICATE_INVOICE" not in failed_codes:
         failed_codes.append("DUPLICATE_INVOICE")
+
+    def abort_blocked(detail: str) -> None:
+        if has_issue:
+            new_status = DocumentStatus.NEEDS_REVIEW
+            if document.status != new_status:
+                old_status = document.status.value
+                document.status = new_status
+                document.updated_at = utcnow()
+                session.add(document)
+                session.add(
+                    AuditLog(
+                        client_id=invoice.client_id,
+                        invoice_id=invoice.id,
+                        user_id=current_user.id,
+                        action="status_changed",
+                        field_name="status",
+                        old_value=old_status,
+                        new_value=new_status.value,
+                    )
+                )
+        session.commit()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
     if failed_codes:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Cannot approve invoice while blocking validation rules are failing: "
-                + ", ".join(failed_codes)
-                + "."
-            ),
+        abort_blocked(
+            "Cannot approve invoice while blocking validation rules are failing: "
+            + ", ".join(failed_codes)
+            + "."
         )
 
     pos_warning = next(
@@ -384,25 +426,17 @@ def approve_invoice(
     )
     pos_reason = (payload.pos_override_reason or "").strip() if payload else ""
     if pos_warning is not None and not pos_reason:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "POS_MISMATCH warning requires a non-empty override reason "
-                "(pos_override_reason) to approve bill-to/ship-to invoices."
-            ),
+        abort_blocked(
+            "POS_MISMATCH warning requires a non-empty override reason "
+            "(pos_override_reason) to approve bill-to/ship-to invoices."
         )
 
-    line_item_count = len(
-        session.exec(select(LineItem.id).where(LineItem.invoice_id == invoice.id)).all()
-    )
+    line_item_count = len(line_items)
     confirm_no_items = bool(payload.confirm_no_line_items) if payload else False
     if line_item_count == 0 and not confirm_no_items:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Invoice has 0 line items. Explicit confirmation "
-                "(confirm_no_line_items=true) is required before approving."
-            ),
+        abort_blocked(
+            "Invoice has 0 line items. Explicit confirmation "
+            "(confirm_no_line_items=true) is required before approving."
         )
 
     if pos_warning is not None:

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson } from '../api.js';
 
-export default function AdminView({ clients, selectedClientId, onClientsChanged }) {
+export default function AdminView({ clients, selectedClientId, onClientsChanged, currentUser }) {
   const [users, setUsers] = useState([]);
   const [memberships, setMemberships] = useState([]);
   const [error, setError] = useState('');
@@ -439,19 +439,35 @@ export default function AdminView({ clients, selectedClientId, onClientsChanged 
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
+              {users.map((u) => {
+                const isSelf = currentUser?.id === u.id;
+                const deactivateDisabled = isSelf && u.is_active;
+                return (
                 <tr key={u.id}>
                   <td>{u.full_name}</td>
                   <td>{u.email}</td>
                   <td>{u.role}</td>
-                  <td>{u.is_active ? 'Active' : 'Inactive'}</td>
+                  <td>
+                    {u.is_active ? 'Active' : 'Inactive'}
+                    {isSelf ? ' (you)' : ''}
+                  </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <button
                       className={`btn ${u.is_active ? 'btn-danger' : 'btn-ok'}`}
                       type="button"
+                      disabled={deactivateDisabled}
+                      title={
+                        deactivateDisabled
+                          ? 'You cannot deactivate your own account.'
+                          : undefined
+                      }
                       onClick={() => handleToggleActive(u)}
                     >
-                      {u.is_active ? 'Deactivate' : 'Activate'}
+                      {u.is_active
+                        ? deactivateDisabled
+                          ? 'Deactivate (current user)'
+                          : 'Deactivate'
+                        : 'Activate'}
                     </button>{' '}
                     <button
                       className="btn"
@@ -462,7 +478,8 @@ export default function AdminView({ clients, selectedClientId, onClientsChanged 
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

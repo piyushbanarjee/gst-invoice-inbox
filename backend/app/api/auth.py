@@ -12,7 +12,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import get_session
-from app.models.entities import User
+from app.models.entities import User, UserRole
 from app.schemas.api import (
     ChangePasswordRequest,
     LoginRequest,
@@ -118,7 +118,7 @@ def create_user(
 def update_user(
     user_id: int,
     payload: UserUpdateRequest,
-    _admin: User = Depends(require_admin),
+    current_admin: User = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> UserRead:
     if not payload.model_fields_set:
@@ -126,6 +126,25 @@ def update_user(
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail=f"User {user_id} not found.")
+    if payload.is_active is False and user.is_active:
+        if current_admin.id == user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You cannot deactivate your own account.",
+            )
+        if user.role == UserRole.ADMIN:
+            other_active_admins = session.exec(
+                select(User).where(
+                    User.role == UserRole.ADMIN,
+                    User.is_active == True,  # noqa: E712
+                    User.id != user.id,
+                )
+            ).all()
+            if not other_active_admins:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot deactivate the last active admin user.",
+                )
     if payload.is_active is not None:
         user.is_active = payload.is_active
     if payload.password is not None:

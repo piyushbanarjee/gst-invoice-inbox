@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import time
+from typing import Optional
 from uuid import uuid4
 
 from sqlalchemy.engine import Engine
@@ -27,7 +28,8 @@ logger = logging.getLogger(__name__)
 MAX_WATCH_FILE_BYTES = 20 * 1024 * 1024
 _RESERVED_FOLDERS = {"processed", "failed"}
 _IGNORED_SUFFIXES = {".part", ".tmp"}
-FILE_STABILITY_DELAY_SECONDS = 0.1
+FILE_STABILITY_DELAY_SECONDS = 2.5
+_PDF_EOF_WINDOW_BYTES = 2048
 
 
 def _candidate_files(folder: Path) -> list[Path]:
@@ -41,17 +43,36 @@ def _candidate_files(folder: Path) -> list[Path]:
     )
 
 
-def _is_stable_file(path: Path) -> bool:
-    """Return False when a file is still being copied (size changes during a short pause)."""
+def _file_signature(path: Path) -> Optional[tuple[int, int]]:
     try:
-        initial_size = path.stat().st_size
+        stat = path.stat()
     except OSError:
+        return None
+    return (stat.st_size, stat.st_mtime_ns)
+
+
+def _is_complete_pdf(path: Path, size: int) -> bool:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(5)
+            if not head.startswith(b"%PDF-"):
+                return True  # Let signature validation report non-PDF files normally.
+            fh.seek(max(0, size - _PDF_EOF_WINDOW_BYTES))
+            tail = fh.read()
+    except OSError:
+        return False
+    return b"%%EOF" in tail
+
+
+def _is_stable_file(path: Path) -> bool:
+    """Wait for (size, mtime_ns) to stay unchanged and skip incomplete PDFs."""
+    initial = _file_signature(path)
+    if initial is None:
+        return False
+    if path.suffix.lower() == ".pdf" and not _is_complete_pdf(path, initial[0]):
         return False
     time.sleep(FILE_STABILITY_DELAY_SECONDS)
-    try:
-        return path.stat().st_size == initial_size
-    except OSError:
-        return False
+    return _file_signature(path) == initial
 
 
 def _slugify(value: str) -> str:

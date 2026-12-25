@@ -372,6 +372,68 @@ def test_reviewed_invoice_requires_reopen_and_logs_reason(api_env: dict) -> None
     assert tc.patch(f"/api/invoices/{inv.id}", headers=hdr, json={"supplier_name": "Changed"}).status_code == 200
 
 
+def test_admin_cannot_deactivate_self_or_last_active_admin(api_env: dict) -> None:
+    from fastapi import HTTPException
+
+    from app.api.auth import update_user
+    from app.models.entities import UserRole
+    from app.schemas.api import UserUpdateRequest
+
+    tc: TestClient = api_env["tc"]
+    admin_hdr = _login(tc, "admin@ca-firm.local", "admin123")
+    users = tc.get("/api/users", headers=admin_hdr).json()
+    admin = next(u for u in users if u["role"] == "admin")
+
+    self_resp = tc.patch(
+        f"/api/users/{admin['id']}",
+        headers=admin_hdr,
+        json={"is_active": False},
+    )
+    assert self_resp.status_code == 409
+    assert "own account" in self_resp.json()["detail"]
+    refreshed = tc.get("/api/users", headers=admin_hdr).json()
+    assert next(u for u in refreshed if u["id"] == admin["id"])["is_active"] is True
+
+    # Another admin can be deactivated while the current admin keeps access.
+    second = tc.post(
+        "/api/users",
+        headers=admin_hdr,
+        json={
+            "email": "second.admin@ca-firm.local",
+            "full_name": "Second Admin",
+            "password": "SecondAdminPass!1",
+            "role": "admin",
+        },
+    )
+    assert second.status_code == 201, second.text
+    deact = tc.patch(
+        f"/api/users/{second.json()['id']}",
+        headers=admin_hdr,
+        json={"is_active": False},
+    )
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+
+    # The last active admin guard is enforced even without the self-check path.
+    session: Session = api_env["session"]
+    external_admin = User(
+        email="external@local",
+        full_name="External Admin",
+        password_hash="x",
+        role=UserRole.ADMIN,
+        is_active=True,
+    )
+    with pytest.raises(HTTPException) as exc:
+        update_user(
+            admin["id"],
+            UserUpdateRequest(is_active=False),
+            current_admin=external_admin,
+            session=session,
+        )
+    assert exc.value.status_code == 409
+    assert "last active admin" in exc.value.detail
+
+
 def test_fake_pdf_rejected_and_admin_can_deactivate_user(api_env: dict) -> None:
     tc: TestClient = api_env["tc"]
     admin_hdr = _login(tc, "admin@ca-firm.local", "admin123")

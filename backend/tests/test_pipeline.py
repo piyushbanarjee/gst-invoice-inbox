@@ -224,6 +224,102 @@ def test_validator_catches_line_and_grand_total_errors() -> None:
     assert by_code_round["GRAND_TOTAL"].passed
 
 
+def test_extractor_rejects_table_headers_and_buyer_block_as_supplier() -> None:
+    sup_gstin = "27AAACO1234B1Z" + gst_validator.compute_gstin_checksum("27AAACO1234B1Z")
+    buyer_gstin = "07AAECM3344B1Z" + gst_validator.compute_gstin_checksum("07AAECM3344B1Z")
+
+    for bad_name in (
+        "Description",
+        "HSN",
+        "QTY",
+        "Rate",
+        "Amount",
+        "Taxable",
+        "Particulars",
+        "SL No",
+        "Total",
+        "HSN | QTY | RATE | AMOUNT",
+        "Particulars | HSN | Qty | Price | Value | GST | Total",
+    ):
+        text = (
+            "Invoice No: INV-HDR-1\n"
+            "Invoice Date: 2026-05-01\n"
+            f"Supplier Name: {bad_name}\n"
+            f"GSTIN: {sup_gstin}\n"
+        )
+        extracted = extractor.parse_invoice_text(text, "pdf_text")
+        assert extracted.supplier_name is None
+
+    # Swapped two-column PDF order puts buyer name/GSTIN before the supplier block.
+    stacked = "\n".join(
+        [
+            "Tax Invoice No: INV-SWAP-1",
+            "Bill Date: 2026-05-01",
+            "INVOICE TO (BUYER)",
+            "Metro Healthcare Clinics LLP",
+            f"GSTIN: {buyer_gstin}",
+            "SOLD BY (SUPPLIER)",
+            "Orion Packaging LLP",
+            f"GSTIN: {sup_gstin}",
+        ]
+    )
+    extracted = extractor.parse_invoice_text(stacked, "pdf_text")
+    assert extracted.supplier_name is None
+    assert extracted.supplier_gstin == sup_gstin
+    assert extracted.buyer_gstin == buyer_gstin
+
+    buyer_labeled = "\n".join(
+        [
+            "Invoice To: Metro Healthcare Clinics LLP",
+            f"GSTIN: {buyer_gstin}",
+            "Sold By: Metro Healthcare Clinics LLP",
+            f"GSTIN: {sup_gstin}",
+        ]
+    )
+    assert extractor.parse_invoice_text(buyer_labeled, "pdf_text").supplier_name is None
+    buyer_gstin_as_name = (
+        f"Invoice To: Metro Healthcare Clinics LLP\nGSTIN: {buyer_gstin}\n"
+        f"Sold By: {buyer_gstin}\nGSTIN: {sup_gstin}\n"
+    )
+    assert extractor.parse_invoice_text(buyer_gstin_as_name, "pdf_text").supplier_name is None
+
+
+def test_validator_rejects_table_header_or_buyer_name_as_supplier_name() -> None:
+    base_inv, items = _make_valid_invoice()
+    client = Client(
+        id=1,
+        name="Metro Healthcare Clinics LLP",
+        gstin=base_inv.buyer_gstin,
+        state_code="27",
+    )
+
+    for bad_name in (
+        "Description",
+        "HSN QTY RATE AMOUNT",
+        "Particulars | HSN | Qty | Rate | Value",
+        "SL NO TOTAL",
+        base_inv.buyer_gstin,
+        client.name,
+    ):
+        inv, inv_items = _make_valid_invoice(supplier_name=bad_name)
+        rule = next(
+            r
+            for r in gst_validator.validate_invoice(inv, inv_items, client=client)
+            if r.rule_code == "SUPPLIER_NAME_REQUIRED"
+        )
+        assert not rule.passed
+        assert rule.severity == ValidationSeverity.ERROR
+        assert rule.field_name == "supplier_name"
+
+    good_inv, good_items = _make_valid_invoice(supplier_name="Apex Supplies")
+    good_rule = next(
+        r
+        for r in gst_validator.validate_invoice(good_inv, good_items, client=client)
+        if r.rule_code == "SUPPLIER_NAME_REQUIRED"
+    )
+    assert good_rule.passed
+
+
 def test_extractor_pdf_matches_ground_truth() -> None:
     entry = _clean_entry("pdf")
     extracted = extractor.extract(SAMPLE_DIR / entry["relative_path"])

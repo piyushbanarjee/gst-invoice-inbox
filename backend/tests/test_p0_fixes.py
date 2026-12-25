@@ -123,6 +123,81 @@ def test_duplicate_only_flags_later_upload_and_preserves_original_export(env: di
     assert reg["grand_total"]["invoice_count"] == 1
 
 
+def test_duplicate_approval_race_blocks_second_approval_and_keeps_approved_export(env: dict) -> None:
+    tc: TestClient = env["tc"]
+    hdr = _login_staff_a(tc)
+    cid = env["client_a_id"]
+    fy_id = env["fy_a_id"]
+    pdf_bytes = _clean_client_a_pdf()
+
+    up1 = tc.post(
+        "/api/documents/upload",
+        headers=hdr,
+        data={"client_id": str(cid), "financial_year_id": str(fy_id)},
+        files={"file": ("race_a.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up1.status_code == 201
+    inv_a_id = up1.json()["invoice"]["id"]
+    shared_number = up1.json()["invoice"]["invoice_number"]
+
+    up2 = tc.post(
+        "/api/documents/upload",
+        headers=hdr,
+        data={"client_id": str(cid), "financial_year_id": str(fy_id)},
+        files={"file": ("race_b.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up2.status_code == 201
+    inv_b_id = up2.json()["invoice"]["id"]
+    assert up2.json()["invoice"]["is_duplicate"] is True
+
+    # Edit A away from the shared number. B's stored validation is now stale.
+    patched_a = tc.patch(
+        f"/api/invoices/{inv_a_id}",
+        headers=hdr,
+        json={"invoice_number": "INV-RACE-UNIQUE-A"},
+    )
+    assert patched_a.status_code == 200, patched_a.text
+    assert patched_a.json()["invoice"]["is_duplicate"] is False
+
+    # Approving B must re-run validation rather than trusting stale duplicate flags.
+    approved_b = tc.post(f"/api/invoices/{inv_b_id}/approve", headers=hdr)
+    assert approved_b.status_code == 200, approved_b.text
+    assert approved_b.json()["document"]["status"] == DocumentStatus.APPROVED.value
+
+    # Put A back on the shared number; B is now the already-approved canonical copy.
+    patched_a_back = tc.patch(
+        f"/api/invoices/{inv_a_id}",
+        headers=hdr,
+        json={"invoice_number": shared_number},
+    )
+    assert patched_a_back.status_code == 200, patched_a_back.text
+    dup_rule = next(
+        r for r in patched_a_back.json()["validation_results"] if r["rule_code"] == "DUPLICATE_INVOICE"
+    )
+    assert not dup_rule["passed"]
+    assert "already-approved invoice" in dup_rule["message"]
+    assert f"ID {inv_b_id}" in dup_rule["message"]
+
+    # The second approval (A) is blocked by fresh validation.
+    blocked_a = tc.post(f"/api/invoices/{inv_a_id}/approve", headers=hdr)
+    assert blocked_a.status_code == 409
+    assert "DUPLICATE_INVOICE" in blocked_a.json()["detail"]
+
+    # Export must keep the only approved copy (B) and not exclude it because of
+    # an earlier unapproved invoice with the same number.
+    reg = tc.get(
+        f"/api/exports/monthly-register?client_id={cid}&financial_year_id={fy_id}",
+        headers=hdr,
+    ).json()
+    assert reg["approved_count"] == 1
+    assert reg["exported_count"] == 1
+    assert reg["excluded_count"] == 0
+    assert reg["grand_total"]["invoice_count"] == 1
+    approved_b_detail = tc.get(f"/api/invoices/{inv_b_id}", headers=hdr).json()
+    assert approved_b_detail["document"]["status"] == DocumentStatus.APPROVED.value
+    assert approved_b_detail["invoice"]["is_duplicate"] is False
+
+
 def test_rejected_invoice_ignored_for_duplicate_detection(env: dict) -> None:
     tc: TestClient = env["tc"]
     hdr = _login_staff_a(tc)

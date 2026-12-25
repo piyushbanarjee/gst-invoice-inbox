@@ -25,6 +25,7 @@ frontend/.vite/
 uploads/*
 !uploads/.gitkeep
 watch_folder/
+watch_inbox/
 
 # OS / Editor
 .DS_Store

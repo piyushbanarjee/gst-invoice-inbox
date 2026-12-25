@@ -13,6 +13,7 @@ from app.db.seed import CLIENT_A_GSTIN, CLIENT_B_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
 from app.models.entities import Client, Document, FailedIngestion, User
+from app.services import watcher
 from app.services.watcher import scan_watch_folder_once
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -193,13 +194,14 @@ def test_password_length_and_must_change_password_flow(env: dict) -> None:
 
 
 def test_per_client_watcher_and_failed_ingestions_endpoint(
-    env: dict, tmp_path: Path
+    env: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tc: TestClient = env["tc"]
     session: Session = env["session"]
     engine = env["engine"]
     client_a: Client = env["client_a"]
     client_b: Client = env["client_b"]
+    monkeypatch.setattr(watcher, "FILE_STABILITY_DELAY_SECONDS", 0.01)
 
     watch_root = tmp_path / "watched"
     dir_a = watch_root / str(client_a.id)
@@ -249,3 +251,57 @@ def test_per_client_watcher_and_failed_ingestions_endpoint(
         tc.get(f"/api/documents/failed?client_id={client_b.id}", headers=staff_a_hdr).status_code
         == 403
     )
+
+
+def test_watcher_stability_window_is_2_5_to_3_seconds() -> None:
+    assert 2.5 <= watcher.FILE_STABILITY_DELAY_SECONDS <= 3.0
+
+
+def test_watcher_skips_truncated_and_changing_pdfs_until_complete(
+    env: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session: Session = env["session"]
+    engine = env["engine"]
+    client_a: Client = env["client_a"]
+    monkeypatch.setattr(watcher, "FILE_STABILITY_DELAY_SECONDS", 0.02)
+
+    watch_root = tmp_path / "watched-slow"
+    dir_a = watch_root / str(client_a.id)
+    dir_a.mkdir(parents=True)
+    target = dir_a / "slow.pdf"
+    pdf_bytes = _clean_pdf_for_buyer(CLIENT_A_GSTIN)
+    truncated = pdf_bytes[: len(pdf_bytes) // 2]
+    assert b"%%EOF" not in truncated[-watcher._PDF_EOF_WINDOW_BYTES :]
+
+    # First pass: truncated PDF has no %%EOF near its tail and is left untouched.
+    target.write_bytes(truncated)
+    assert scan_watch_folder_once(watch_root, db_engine=engine) == 0
+    assert target.exists()
+    failures = session.exec(
+        select(FailedIngestion).where(FailedIngestion.filename == "slow.pdf")
+    ).all()
+    assert failures == []
+
+    # Second pass: the PDF becomes complete, but another write lands during the
+    # stability window, so (size, mtime_ns) does not stay unchanged.
+    target.write_bytes(pdf_bytes)
+    sleep_delays: list[float] = []
+
+    def mutating_sleep(seconds: float) -> None:
+        sleep_delays.append(seconds)
+        with target.open("ab") as handle:
+            handle.write(b"\n")
+
+    monkeypatch.setattr(watcher.time, "sleep", mutating_sleep)
+    assert scan_watch_folder_once(watch_root, db_engine=engine) == 0
+    assert sleep_delays == [0.02]
+    assert target.exists()
+    assert not list((dir_a / "processed").glob("*slow.pdf"))
+
+    # Third pass: file is complete and unchanged across the window -> ingested once.
+    target.write_bytes(pdf_bytes)
+    monkeypatch.setattr(watcher.time, "sleep", lambda _seconds: None)
+    assert scan_watch_folder_once(watch_root, db_engine=engine) == 1
+    assert list((dir_a / "processed").glob("*slow.pdf"))
+    docs = session.exec(select(Document).where(Document.client_id == client_a.id)).all()
+    assert [doc.original_filename for doc in docs] == ["slow.pdf"]

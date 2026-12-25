@@ -422,7 +422,7 @@ def _check_duplicate_invoice(
     current_is_approved = (
         current_doc is not None and current_doc.status == DocumentStatus.APPROVED
     )
-    matches: list[tuple[bool, tuple[datetime, int], Invoice]] = []
+    matches: list[tuple[bool, bool, tuple[datetime, int], Invoice]] = []
     for candidate, cand_doc in session.exec(stmt).all():
         cand_no = re.sub(r"[^A-Z0-9]", "", (candidate.invoice_number or "").upper())
         if cand_no != inv_no:
@@ -431,21 +431,23 @@ def _check_duplicate_invoice(
             _utc_key(cand_doc.created_at),
             candidate.id if candidate.id is not None else 0,
         )
-        is_earlier = cand_key < current_key
-        is_approved_later = (
-            not current_is_approved
-            and cand_doc.status == DocumentStatus.APPROVED
-            and cand_key > current_key
-        )
-        if is_earlier or is_approved_later:
-            matches.append((is_approved_later, cand_key, candidate))
+        cand_is_approved = cand_doc.status == DocumentStatus.APPROVED
+        if current_is_approved:
+            # An approved invoice is the canonical copy: only an earlier approved
+            # duplicate should exclude it; unapproved duplicates must not.
+            qualifies = cand_is_approved and cand_key < current_key
+        else:
+            is_earlier = cand_key < current_key
+            is_approved_later = cand_is_approved and cand_key > current_key
+            qualifies = is_earlier or is_approved_later
+        if qualifies:
+            matches.append((not cand_is_approved, cand_is_approved, cand_key, candidate))
 
     if matches:
-        matches.sort(key=lambda item: item[1])
-        is_approved_later, _cand_key, matched = matches[0]
-        qualifier = (
-            "already-approved invoice" if is_approved_later else "invoice"
-        )
+        # Prefer an already-approved invoice over unapproved duplicates, then earliest.
+        matches.sort(key=lambda item: (item[0], item[2]))
+        _prefer, cand_is_approved, _cand_key, matched = matches[0]
+        qualifier = "already-approved invoice" if cand_is_approved else "invoice"
         return _result(
             invoice.id,
             "DUPLICATE_INVOICE",
@@ -520,22 +522,154 @@ def _check_required_fields(invoice: Invoice) -> list[ValidationResult]:
     return results
 
 
-def _check_supplier_name(invoice: Invoice) -> ValidationResult:
-    if (invoice.supplier_name or "").strip():
+_SUPPLIER_HEADER_TOKENS = {
+    "ADDRESS",
+    "AMOUNT",
+    "AUTHORISED",
+    "AUTHORIZED",
+    "BILL",
+    "BILLED",
+    "BUYER",
+    "BUYERS",
+    "BY",
+    "CESS",
+    "CGST",
+    "CODE",
+    "CUSTOMER",
+    "DATE",
+    "DECLARATION",
+    "DESC",
+    "DESCRIPTION",
+    "DETAILS",
+    "DISCOUNT",
+    "EMAIL",
+    "GOODS",
+    "GRAND",
+    "GROSS",
+    "GST",
+    "GSTIN",
+    "GSTN",
+    "HSN",
+    "IGST",
+    "INVOICE",
+    "ITEM",
+    "ITEMS",
+    "NAME",
+    "NET",
+    "NO",
+    "NUMBER",
+    "OFF",
+    "PAN",
+    "PARTICULAR",
+    "PARTICULARS",
+    "PAYABLE",
+    "PHONE",
+    "PRICE",
+    "PRODUCT",
+    "PRODUCTS",
+    "QTY",
+    "QUANTITY",
+    "RATE",
+    "RECEIVER",
+    "REG",
+    "ROUND",
+    "SAC",
+    "SELLER",
+    "SERVICE",
+    "SERVICES",
+    "SGST",
+    "SHIP",
+    "SIGNATURE",
+    "SIGNATORY",
+    "SL",
+    "SOLD",
+    "SR",
+    "STATE",
+    "SUB",
+    "SUBTOTAL",
+    "SUPPLIER",
+    "TAX",
+    "TAXABLE",
+    "TERMS",
+    "TO",
+    "TOTAL",
+    "UIN",
+    "UNIT",
+    "UNITS",
+    "UOM",
+    "VALUE",
+}
+_SUPPLIER_HEADER_STOPWORDS = {"AND", "INR", "OF", "PER", "RS", "THE"}
+
+
+def _normalize_supplier_name(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().casefold()
+
+
+def _is_table_header_like(value: str) -> bool:
+    if any(sep in value for sep in ("|", "¦")):
+        return True
+    normalized = re.sub(r"[^A-Z0-9]+", " ", value.upper()).strip()
+    if not normalized:
+        return True
+    tokens = normalized.split()
+    headerish = _SUPPLIER_HEADER_TOKENS | _SUPPLIER_HEADER_STOPWORDS
+    return all(token in headerish for token in tokens)
+
+
+def _check_supplier_name(
+    invoice: Invoice, client: Optional[Client] = None
+) -> ValidationResult:
+    raw = (invoice.supplier_name or "").strip()
+    if not raw:
         return _result(
             invoice.id,
             "SUPPLIER_NAME_REQUIRED",
             ValidationSeverity.ERROR,
-            True,
-            "Supplier name is present.",
+            False,
+            "Supplier name is missing or blank.",
+            "supplier_name",
+        )
+    if _is_table_header_like(raw):
+        return _result(
+            invoice.id,
+            "SUPPLIER_NAME_REQUIRED",
+            ValidationSeverity.ERROR,
+            False,
+            f"Supplier name '{raw}' looks like a table header, not a supplier name.",
+            "supplier_name",
+        )
+    raw_upper = raw.upper()
+    if GSTIN_FORMAT_RE.match(raw_upper) or (
+        invoice.buyer_gstin and invoice.buyer_gstin.strip().upper() in raw_upper
+    ):
+        return _result(
+            invoice.id,
+            "SUPPLIER_NAME_REQUIRED",
+            ValidationSeverity.ERROR,
+            False,
+            "Supplier name cannot be a GSTIN.",
+            "supplier_name",
+        )
+    normalized = _normalize_supplier_name(raw)
+    if client is not None and (
+        normalized == _normalize_supplier_name(client.name or "")
+        or (client.gstin and client.gstin.strip().upper() in raw_upper)
+    ):
+        return _result(
+            invoice.id,
+            "SUPPLIER_NAME_REQUIRED",
+            ValidationSeverity.ERROR,
+            False,
+            f"Supplier name '{raw}' matches the client/buyer name or GSTIN instead of the supplier.",
             "supplier_name",
         )
     return _result(
         invoice.id,
         "SUPPLIER_NAME_REQUIRED",
         ValidationSeverity.ERROR,
-        False,
-        "Supplier name is missing or blank.",
+        True,
+        "Supplier name is present.",
         "supplier_name",
     )
 
@@ -702,7 +836,7 @@ def validate_invoice(
 
     results: list[ValidationResult] = []
     results.extend(_check_required_fields(invoice))
-    results.append(_check_supplier_name(invoice))
+    results.append(_check_supplier_name(invoice, client))
     results.append(_check_non_negative_amounts(invoice))
     results.extend(_check_gstin_format(invoice))
     results.append(_check_gstin_checksum(invoice))

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
@@ -335,35 +336,252 @@ def _extract_summary_amount(lines: list[str], label_pattern: str) -> Decimal:
     return Decimal("0.00")
 
 
+_SUPPLIER_HEADER_TOKENS = {
+    "ADDRESS",
+    "AMOUNT",
+    "AUTHORISED",
+    "AUTHORIZED",
+    "BILL",
+    "BILLED",
+    "BUYER",
+    "BUYERS",
+    "BY",
+    "CESS",
+    "CGST",
+    "CODE",
+    "CUSTOMER",
+    "DATE",
+    "DECLARATION",
+    "DESC",
+    "DESCRIPTION",
+    "DETAILS",
+    "DISCOUNT",
+    "EMAIL",
+    "GOODS",
+    "GRAND",
+    "GROSS",
+    "GST",
+    "GSTIN",
+    "GSTN",
+    "HSN",
+    "IGST",
+    "INVOICE",
+    "ITEM",
+    "ITEMS",
+    "NAME",
+    "NET",
+    "NO",
+    "NUMBER",
+    "OFF",
+    "PAN",
+    "PARTICULAR",
+    "PARTICULARS",
+    "PAYABLE",
+    "PHONE",
+    "PRICE",
+    "PRODUCT",
+    "PRODUCTS",
+    "QTY",
+    "QUANTITY",
+    "RATE",
+    "RECEIVER",
+    "REG",
+    "ROUND",
+    "SAC",
+    "SELLER",
+    "SERVICE",
+    "SERVICES",
+    "SGST",
+    "SHIP",
+    "SIGNATURE",
+    "SIGNATORY",
+    "SL",
+    "SOLD",
+    "SR",
+    "STATE",
+    "SUB",
+    "SUBTOTAL",
+    "SUPPLIER",
+    "TAX",
+    "TAXABLE",
+    "TERMS",
+    "TO",
+    "TOTAL",
+    "UIN",
+    "UNIT",
+    "UNITS",
+    "UOM",
+    "VALUE",
+}
+_SUPPLIER_HEADER_STOPWORDS = {"AND", "INR", "OF", "PER", "RS", "THE"}
+
+_BUYER_LABEL_RE = re.compile(
+    r"^\s*(?:Billed\s+To|Bill\s+To|Invoice\s+To|Buyer\s+Name|Buyer\s+Details|Customer\s+Details)\s*[:\-]\s*(.+)$",
+    re.IGNORECASE,
+)
+_SUPPLIER_LABEL_RE = re.compile(
+    r"^\s*(?:Sold\s+By|Seller\s+Details|Seller\s+Name|Seller|Supplier\s+Name|Supplier|Vendor\s+Name|Vendor)\s*[:\-]\s*(.+)$",
+    re.IGNORECASE,
+)
+_PARTY_GST_RE = re.compile(
+    r"\s*(?:\|\s*)?(?:GSTIN|GSTN|GST\s*Reg(?:n|\.)?|GST\s*No\.?|State\s*Code)\s*[:.\-]?.*$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_name(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().casefold()
+
+
+def _is_table_header_like(value: str) -> bool:
+    if any(sep in value for sep in ("|", "¦")):
+        return True
+    normalized = re.sub(r"[^A-Z0-9]+", " ", value.upper()).strip()
+    if not normalized:
+        return True
+    tokens = normalized.split()
+    headerish = _SUPPLIER_HEADER_TOKENS | _SUPPLIER_HEADER_STOPWORDS
+    return all(token in headerish for token in tokens)
+
+
+def _clean_party_name(
+    raw: Optional[str],
+    *,
+    supplier_gstin: Optional[str] = None,
+    buyer_gstin: Optional[str] = None,
+    buyer_names: Sequence[str] = (),
+) -> Optional[str]:
+    if not raw:
+        return None
+    value = raw.replace("\u00a0", " ").strip()
+    # Drop any trailing GSTIN / GST registration / State Code fragment on the same line.
+    value = _PARTY_GST_RE.sub("", value).strip(" |,;:-")
+    value = re.sub(r"\s+", " ", value).strip()
+    if not value or len(value) > 120:
+        return None
+    if _ANY_GSTIN_RE.search(value):
+        return None
+    if buyer_gstin and buyer_gstin.strip().upper() in value.upper():
+        return None
+    if re.search(r"\bGST(?:IN|N|IN)?\b|\bGST\s*Reg\b|\bState\s+Code\b", value, re.IGNORECASE):
+        return None
+    if _is_table_header_like(value):
+        return None
+    if any(_normalize_name(value) == _normalize_name(name) for name in buyer_names if name):
+        return None
+    # A company/person name must contain at least one letter.
+    if not re.search(r"[A-Za-z]", value):
+        return None
+    return value
+
+
+def _nearest_gstin(lines: list[str], start_idx: int, window: int = 4) -> Optional[str]:
+    for line in lines[start_idx : start_idx + window]:
+        match = _ANY_GSTIN_RE.search(line)
+        if match:
+            return match.group(1).upper()
+    return None
+
+
 def _extract_supplier_and_buyer_names(
     lines: list[str],
+    supplier_gstin: Optional[str] = None,
+    buyer_gstin: Optional[str] = None,
 ) -> tuple[Optional[str], Optional[str]]:
     supplier_name: Optional[str] = None
     buyer_name: Optional[str] = None
+    buyer_names: list[str] = []
+
+    for line in lines:
+        buyer_match = _BUYER_LABEL_RE.match(line)
+        if buyer_match:
+            candidate = _clean_party_name(
+                buyer_match.group(1),
+                supplier_gstin=supplier_gstin,
+                buyer_gstin=buyer_gstin,
+            )
+            if candidate:
+                if buyer_name is None:
+                    buyer_name = candidate
+                buyer_names.append(candidate)
 
     full_text = "\n".join(lines)
     sig_match = _FOR_SIG_RE.search(full_text)
     if sig_match:
-        supplier_name = sig_match.group(1).strip(" |")
+        supplier_name = _clean_party_name(
+            sig_match.group(1),
+            supplier_gstin=supplier_gstin,
+            buyer_gstin=buyer_gstin,
+            buyer_names=buyer_names,
+        )
+
+    if supplier_name is None:
+        for line in lines:
+            supplier_match = _SUPPLIER_LABEL_RE.match(line)
+            if not supplier_match:
+                continue
+            candidate = _clean_party_name(
+                supplier_match.group(1),
+                supplier_gstin=supplier_gstin,
+                buyer_gstin=buyer_gstin,
+                buyer_names=buyer_names,
+            )
+            if candidate:
+                supplier_name = candidate
+                break
 
     # Stacked PDF layout: "SUPPLIER (FROM)" / "BILL TO (BUYER)" followed by names
-    for idx, line in enumerate(lines):
-        if "SUPPLIER" in line.upper() and idx + 2 < len(lines):
-            # Look past "BILL TO (BUYER)" if it appears on the very next line
+    if supplier_name is None:
+        for idx, line in enumerate(lines):
+            upper = line.upper()
+            if "SUPPLIER" not in upper or idx + 1 >= len(lines):
+                continue
+            # Inline labels are handled above; supplier names in swapped two-column
+            # party blocks are not directly below "(SUPPLIER)" and must not be guessed.
+            if ":" in line or "(SUPPLIER)" in upper or "SOLD BY" in upper:
+                continue
             cursor = idx + 1
-            if "BILL TO" in lines[cursor].upper():
+            while (
+                cursor + 1 < len(lines)
+                and "BUYER" in lines[cursor].upper()
+                and ":" not in lines[cursor]
+            ):
                 cursor += 1
-            if supplier_name is None and lines[cursor].strip():
-                supplier_name = lines[cursor].strip()
-            # Buyer name typically appears right after the supplier's State Code line
-            for scan in range(cursor, min(cursor + 12, len(lines))):
-                if lines[scan].strip().lower().startswith("state code"):
-                    if scan + 1 < len(lines) and buyer_name is None:
-                        candidate = lines[scan + 1].strip()
-                        if candidate and not candidate.startswith("#"):
-                            buyer_name = candidate
-                    break
-            break
+            candidate_line = lines[cursor].strip()
+            candidate = _clean_party_name(
+                candidate_line,
+                supplier_gstin=supplier_gstin,
+                buyer_gstin=buyer_gstin,
+                buyer_names=buyer_names,
+            )
+            if candidate:
+                nearby_gstin = _nearest_gstin(lines, cursor)
+                if (
+                    buyer_gstin
+                    and nearby_gstin
+                    and nearby_gstin == buyer_gstin.strip().upper()
+                    and nearby_gstin != (supplier_gstin or "").strip().upper()
+                ):
+                    candidate = None
+            if candidate:
+                supplier_name = candidate
+                # Buyer name typically appears right after the supplier's State Code line
+                for scan in range(cursor, min(cursor + 12, len(lines))):
+                    if lines[scan].strip().lower().startswith("state code"):
+                        if scan + 1 < len(lines) and buyer_name is None:
+                            buyer_candidate = _clean_party_name(
+                                lines[scan + 1].strip(),
+                                supplier_gstin=supplier_gstin,
+                                buyer_gstin=buyer_gstin,
+                            )
+                            if buyer_candidate and not buyer_candidate.startswith("#"):
+                                buyer_name = buyer_candidate
+                                buyer_names.append(buyer_candidate)
+                        break
+                break
+
+    if supplier_name and buyer_name and _normalize_name(supplier_name) == _normalize_name(buyer_name):
+        supplier_name = None
 
     return supplier_name, buyer_name
 
@@ -485,7 +703,11 @@ def parse_invoice_text(
     supplier_gstin = gstins[0] if len(gstins) >= 1 else None
     buyer_gstin = gstins[1] if len(gstins) >= 2 else None
 
-    supplier_name, buyer_name = _extract_supplier_and_buyer_names(lines)
+    supplier_name, buyer_name = _extract_supplier_and_buyer_names(
+        lines,
+        supplier_gstin=supplier_gstin,
+        buyer_gstin=buyer_gstin,
+    )
 
     amounts = {
         field: _extract_summary_amount(lines, pattern)
