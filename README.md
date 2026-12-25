@@ -51,8 +51,8 @@ Open `http://localhost:5173` (Vite proxies `/api` requests to `http://localhost:
 | Role | Email | Password | Access Scope |
 | --- | --- | --- | --- |
 | Admin | `admin@ca-firm.local` | `admin123` | All clients (Client A & Client B) |
-| Staff A | `staff.a@ca-firm.local` | `staff123` | **Client A - Sharma Associates** only |
-| Staff B | `staff.b@ca-firm.local` | `staff123` | **Client B - Verma Retail** only |
+| Staff A | `staff.a@ca-firm.local` | `staff123` | **Client A - Metro Healthcare Clinics** only |
+| Staff B | `staff.b@ca-firm.local` | `staff123` | **Client B - Kaveri Foods** only |
 
 Demo accounts are created only when `SEED_ON_STARTUP=true`; they start with a forced password change. Do not enable demo seeding for a real firm. To show the convenience buttons in a local Vite build, set `VITE_ENABLE_DEMO_LOGIN=true` for the frontend process. The production Docker image omits these buttons by default.
 
@@ -128,7 +128,7 @@ Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py
 
 ### Unseen-Layout Benchmark (15 Invoices)
 
-`uv --directory backend run python ../scripts/evaluate_unseen.py` evaluates 3 completely different invoice layouts (swapped buyer/supplier columns, vertical monochrome `DD/MM/YYYY`, and retail/trader labels). See [reports/unseen_layout_accuracy.md](reports/unseen_layout_accuracy.md) — after adding generic Indian invoice label aliases (no layout-specific hardcoding, no LLM), accuracy rose from partial extraction (with `15/15` safely caught by validation) to **`15/15 (100.0%)`** across all 12 fields. Real-world vendor PDFs with more complex layouts still require human review and/or the optional Ollama adapter.
+`uv --directory backend run python ../scripts/evaluate_unseen.py` evaluates 3 different invoice layouts (swapped buyer/supplier columns, vertical monochrome `DD/MM/YYYY`, and retail/trader labels). See [reports/unseen_layout_accuracy.md](reports/unseen_layout_accuracy.md) — after adding generic Indian invoice label aliases (no layout-specific hardcoding, no LLM), accuracy rose from partial extraction (with `15/15` safely caught by validation) to **`15/15 (100.0%)`** across all 12 fields. Note: the benchmark was re-tested after adding these aliases, so it is no longer a strictly unseen holdout; real-world vendor PDFs with more complex layouts still require human review and/or the optional Ollama adapter.
 
 ## Deployment limitations
 
@@ -160,6 +160,8 @@ uv --directory backend run pytest -v
 ```bash
 docker compose down -v
 ```
+
+> **Warning:** `docker compose down -v` deletes the `gst_data` volume, permanently removing the SQLite database and all uploaded invoice files.
 
 ### Local
 

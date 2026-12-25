@@ -118,6 +118,51 @@ export default function AdminView({ clients, selectedClientId, onClientsChanged 
     }
   }
 
+  async function handleToggleActive(user) {
+    const nextActive = !user.is_active;
+    if (
+      !nextActive &&
+      !window.confirm(`Deactivate ${user.full_name} (${user.email})? They will no longer be able to sign in.`)
+    ) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      await apiJson(`/api/users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: nextActive }),
+      });
+      setNotice(`${user.email} ${nextActive ? 'reactivated' : 'deactivated'}.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleResetPassword(user) {
+    const newPassword = window.prompt(
+      `New temporary password for ${user.email} (min 10 chars, max 72 bytes):`
+    );
+    if (newPassword == null) return;
+    if (newPassword.length < 10) {
+      setError('Temporary password must be at least 10 characters.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      await apiJson(`/api/users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ password: newPassword }),
+      });
+      setNotice(`Password reset for ${user.email}; they must change it on next sign-in.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function handleAssign(e) {
     e.preventDefault();
     setError('');
@@ -376,6 +421,51 @@ export default function AdminView({ clients, selectedClientId, onClientsChanged 
             </table>
           )}
         </div>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Manage Staff &amp; Admin Users</h3>
+        {users.length === 0 ? (
+          <p className="muted">No users found.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id}>
+                  <td>{u.full_name}</td>
+                  <td>{u.email}</td>
+                  <td>{u.role}</td>
+                  <td>{u.is_active ? 'Active' : 'Inactive'}</td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <button
+                      className={`btn ${u.is_active ? 'btn-danger' : 'btn-ok'}`}
+                      type="button"
+                      onClick={() => handleToggleActive(u)}
+                    >
+                      {u.is_active ? 'Deactivate' : 'Activate'}
+                    </button>{' '}
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => handleResetPassword(u)}
+                    >
+                      Reset Password
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );
