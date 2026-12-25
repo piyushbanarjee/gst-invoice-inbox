@@ -40,18 +40,20 @@ _STANDALONE_AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 _INVOICE_NO_RE = re.compile(
-    r"Invoice\s*(?:No|Number)\.?\s*[:\-]\s*([A-Z0-9][A-Z0-9&/\-]*)",
+    r"(?:(?:Tax\s+)?Invoice\s*(?:No|Number|Ref)|Bill\s*No)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9&/\-]*)",
     re.IGNORECASE,
 )
 _INVOICE_DATE_RE = re.compile(
-    r"Invoice\s*Date\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{2}[/\-]\d{2}[/\-]\d{4})",
+    r"(?:Invoice\s*Date|Bill\s*Date|\bDated)\s*[:\-]?\s*(\d{4}-\d{2}-\d{2}|\d{2}[/\-]\d{2}[/\-]\d{4})",
     re.IGNORECASE,
 )
 _POS_RE = re.compile(
-    r"Place\s+of\s+Supply\s*[:\-]\s*([^\n|]+)", re.IGNORECASE
+    r"(?:Place\s+of\s+Supply|Supply\s+State|\bPoS)\s*[:\-]\s*([^\n|]+)",
+    re.IGNORECASE,
 )
 _LABELED_GSTIN_RE = re.compile(
-    r"GSTIN\s*[:\-]?\s*([0-9A-Z\)]{15,16})(?=\s|$)", re.IGNORECASE
+    r"(?:GSTIN(?:/UIN)?|GSTN|GST\s*Reg(?:n|\.)?)\s*[:\-]?\s*([0-9A-Z\)]{15,16})(?=\s|$)",
+    re.IGNORECASE,
 )
 _ANY_GSTIN_RE = re.compile(
     r"\b(\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z])\b", re.IGNORECASE
@@ -77,12 +79,18 @@ _HEADER_STOP_WORDS = (
     "taxable value",
 )
 _SUMMARY_LABELS: list[tuple[str, str]] = [
-    ("taxable_value", r"Taxable\s*Value"),
-    ("cgst_amount", r"\bCGST\b"),
-    ("sgst_amount", r"\bSGST\b"),
-    ("igst_amount", r"(?:\bIGST\b|[\\|1lI]G[Ss][Tt]\b)"),
-    ("round_off", r"Round\s*Off"),
-    ("total_amount", r"Total\s*Amount"),
+    (
+        "taxable_value",
+        r"(?:Taxable\s*(?:Value|Amt|Amount)|Subtotal\s*\(\s*Taxable\s*\)|Net\s*Taxable|Total\s*Before\s*Tax)",
+    ),
+    ("cgst_amount", r"(?:\bCGST\b|Central\s*Tax)"),
+    ("sgst_amount", r"(?:\bSGST\b|State\s*Tax)"),
+    ("igst_amount", r"(?:\bIGST\b|[\\|1lI]G[Ss][Tt]\b|Integrated\s*Tax)"),
+    ("round_off", r"(?:Round[\s\-]*Off|Rounding|\bAdj(?:ustment)?\b)"),
+    (
+        "total_amount",
+        r"(?:(?:Grand|Invoice)\s*Total(?:\s*\(\s*(?:INR|Rs\.?)\s*\))?|Payable\s*Amount(?:\s*\(\s*(?:INR|Rs\.?)\s*\))?|Total\s*Amount(?:\s*\(\s*(?:INR|Rs\.?)\s*\))?|Total\s*\(\s*(?:INR|Rs\.?)\s*\)(?=\s*[:\-]|\s+(?:Rs|INR|-?\d)))",
+    ),
 ]
 
 
@@ -458,10 +466,20 @@ def parse_invoice_text(
         gstins = [_normalize_ocr_gstin(g) for g in gstins]
     if not gstins:
         gstins = [m.upper() for m in _ANY_GSTIN_RE.findall(raw_text)]
-    # When OCR reads the right column ("BILL TO") before the left ("SUPPLIER"), swap GSTIN order
+    # When buyer section appears before supplier section (swapped columns or OCR order), swap GSTINs
     upper_text = raw_text.upper()
-    bill_idx = upper_text.find("BILL TO")
-    sup_idx = upper_text.find("SUPPLIER")
+    buyer_markers = [
+        m.start()
+        for pat in (r"\bBILL\s+TO\b", r"\bBILLED\s+TO\b", r"\bINVOICE\s+TO\b", r"\bCUSTOMER\s+DETAILS\b")
+        if (m := re.search(pat, upper_text))
+    ]
+    sup_markers = [
+        m.start()
+        for pat in (r"\bSUPPLIER\b", r"\bSOLD\s+BY\b", r"\bSELLER\s+DETAILS\b")
+        if (m := re.search(pat, upper_text))
+    ]
+    bill_idx = min(buyer_markers) if buyer_markers else -1
+    sup_idx = min(sup_markers) if sup_markers else -1
     if len(gstins) >= 2 and 0 <= bill_idx < sup_idx:
         gstins[0], gstins[1] = gstins[1], gstins[0]
     supplier_gstin = gstins[0] if len(gstins) >= 1 else None

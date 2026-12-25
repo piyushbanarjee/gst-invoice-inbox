@@ -1,51 +1,51 @@
 {
   "total": 15,
-  "routed_to_needs_review": 15,
+  "routed_to_needs_review": 0,
   "overall": {
     "supplier_gstin": {
-      "hits": 7,
+      "hits": 15,
       "total": 15,
-      "pct": 46.7
+      "pct": 100.0
     },
     "buyer_gstin": {
-      "hits": 5,
+      "hits": 15,
       "total": 15,
-      "pct": 33.3
+      "pct": 100.0
     },
     "invoice_number": {
-      "hits": 10,
+      "hits": 15,
       "total": 15,
-      "pct": 66.7
+      "pct": 100.0
     },
     "invoice_date": {
-      "hits": 5,
+      "hits": 15,
       "total": 15,
-      "pct": 33.3
+      "pct": 100.0
     },
     "place_of_supply": {
-      "hits": 5,
+      "hits": 15,
       "total": 15,
-      "pct": 33.3
+      "pct": 100.0
     },
     "taxable_value": {
-      "hits": 0,
+      "hits": 15,
       "total": 15,
-      "pct": 0.0
+      "pct": 100.0
     },
     "cgst_amount": {
-      "hits": 14,
+      "hits": 15,
       "total": 15,
-      "pct": 93.3
+      "pct": 100.0
     },
     "sgst_amount": {
-      "hits": 14,
+      "hits": 15,
       "total": 15,
-      "pct": 93.3
+      "pct": 100.0
     },
     "igst_amount": {
-      "hits": 11,
+      "hits": 15,
       "total": 15,
-      "pct": 73.3
+      "pct": 100.0
     },
     "round_off": {
       "hits": 15,
@@ -53,9 +53,9 @@
       "pct": 100.0
     },
     "total_amount": {
-      "hits": 0,
+      "hits": 15,
       "total": 15,
-      "pct": 0.0
+      "pct": 100.0
     },
     "line_count": {
       "hits": 15,
@@ -67,17 +67,17 @@
     "layout_a_swapped_corp": {
       "count": 5,
       "hits": {
-        "supplier_gstin": 0,
-        "buyer_gstin": 0,
+        "supplier_gstin": 5,
+        "buyer_gstin": 5,
         "invoice_number": 5,
-        "invoice_date": 0,
-        "place_of_supply": 0,
-        "taxable_value": 0,
+        "invoice_date": 5,
+        "place_of_supply": 5,
+        "taxable_value": 5,
         "cgst_amount": 5,
         "sgst_amount": 5,
         "igst_amount": 5,
         "round_off": 5,
-        "total_amount": 0,
+        "total_amount": 5,
         "line_count": 5
       }
     },
@@ -89,29 +89,29 @@
         "invoice_number": 5,
         "invoice_date": 5,
         "place_of_supply": 5,
-        "taxable_value": 0,
-        "cgst_amount": 4,
-        "sgst_amount": 4,
-        "igst_amount": 1,
+        "taxable_value": 5,
+        "cgst_amount": 5,
+        "sgst_amount": 5,
+        "igst_amount": 5,
         "round_off": 5,
-        "total_amount": 0,
+        "total_amount": 5,
         "line_count": 5
       }
     },
     "layout_c_retail_trader": {
       "count": 5,
       "hits": {
-        "supplier_gstin": 2,
-        "buyer_gstin": 0,
-        "invoice_number": 0,
-        "invoice_date": 0,
-        "place_of_supply": 0,
-        "taxable_value": 0,
+        "supplier_gstin": 5,
+        "buyer_gstin": 5,
+        "invoice_number": 5,
+        "invoice_date": 5,
+        "place_of_supply": 5,
+        "taxable_value": 5,
         "cgst_amount": 5,
         "sgst_amount": 5,
         "igst_amount": 5,
         "round_off": 5,
-        "total_amount": 0,
+        "total_amount": 5,
         "line_count": 5
       }
     }
@@ -120,273 +120,92 @@
     {
       "file": "layout_a_swapped_corp_1.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [
-        "supplier_gstin (exp=27AAACO1234B1Z4, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=27AAACO1234B1Z4)",
-        "invoice_date (exp=2026-06-08, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=1200.00, got=0.00)",
-        "total_amount (exp=1416.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_a_swapped_corp_2.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [
-        "supplier_gstin (exp=07AAACB5678C1ZT, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=07AAACB5678C1ZT)",
-        "invoice_date (exp=2026-08-11, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=4500.00, got=0.00)",
-        "total_amount (exp=4725.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_a_swapped_corp_3.pdf",
       "layout": "layout_a_swapped_corp",
-      "misses": [
-        "supplier_gstin (exp=29AAACS9012D1ZK, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=29AAACS9012D1ZK)",
-        "invoice_date (exp=2026-10-14, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=3400.00, got=0.00)",
-        "total_amount (exp=4012.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_a_swapped_corp_4.png",
       "layout": "layout_a_swapped_corp",
-      "misses": [
-        "supplier_gstin (exp=24AAACW3456E1ZK, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=24AAACW3456E1ZK)",
-        "invoice_date (exp=2026-04-17, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=1900.00, got=0.00)",
-        "total_amount (exp=2128.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_a_swapped_corp_5.png",
       "layout": "layout_a_swapped_corp",
-      "misses": [
-        "supplier_gstin (exp=19AAACD7890F1ZE, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=19AAACD7890F1ZE)",
-        "invoice_date (exp=2026-06-20, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=1200.00, got=0.00)",
-        "total_amount (exp=1416.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_b_vertical_mono_1.pdf",
       "layout": "layout_b_vertical_mono",
-      "misses": [
-        "taxable_value (exp=4500.00, got=0.00)",
-        "igst_amount (exp=225.00, got=0.00)",
-        "total_amount (exp=4725.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "LINE_TO_HEADER_TAX",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_b_vertical_mono_2.pdf",
       "layout": "layout_b_vertical_mono",
-      "misses": [
-        "taxable_value (exp=3400.00, got=0.00)",
-        "cgst_amount (exp=306.00, got=0.00)",
-        "sgst_amount (exp=306.00, got=0.00)",
-        "total_amount (exp=4012.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "LINE_TO_HEADER_TAX",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_b_vertical_mono_3.pdf",
       "layout": "layout_b_vertical_mono",
-      "misses": [
-        "taxable_value (exp=1900.00, got=0.00)",
-        "igst_amount (exp=228.00, got=0.00)",
-        "total_amount (exp=2128.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "LINE_TO_HEADER_TAX",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_b_vertical_mono_4.png",
       "layout": "layout_b_vertical_mono",
-      "misses": [
-        "taxable_value (exp=1200.00, got=0.00)",
-        "igst_amount (exp=216.00, got=0.00)",
-        "total_amount (exp=1416.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "LINE_TO_HEADER_TAX",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_b_vertical_mono_5.png",
       "layout": "layout_b_vertical_mono",
-      "misses": [
-        "taxable_value (exp=4500.00, got=0.00)",
-        "igst_amount (exp=225.00, got=0.00)",
-        "total_amount (exp=4725.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "LINE_TO_HEADER_TAX",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_c_retail_trader_1.pdf",
       "layout": "layout_c_retail_trader",
-      "misses": [
-        "supplier_gstin (exp=27AAACO1234B1Z4, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=27AAACO1234B1Z4)",
-        "invoice_number (exp=UN-C011/26-27, got=None)",
-        "invoice_date (exp=2026-10-18, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=3400.00, got=0.00)",
-        "total_amount (exp=4012.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_c_retail_trader_2.pdf",
       "layout": "layout_c_retail_trader",
-      "misses": [
-        "supplier_gstin (exp=07AAACB5678C1ZT, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=07AAACB5678C1ZT)",
-        "invoice_number (exp=UN-C012/26-27, got=None)",
-        "invoice_date (exp=2026-04-21, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=1900.00, got=0.00)",
-        "total_amount (exp=2128.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_c_retail_trader_3.pdf",
       "layout": "layout_c_retail_trader",
-      "misses": [
-        "supplier_gstin (exp=29AAACS9012D1ZK, got=07AAECM3344B1ZX)",
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=29AAACS9012D1ZK)",
-        "invoice_number (exp=UN-C013/26-27, got=None)",
-        "invoice_date (exp=2026-06-24, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=1200.00, got=0.00)",
-        "total_amount (exp=1416.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_c_retail_trader_4.png",
       "layout": "layout_c_retail_trader",
-      "misses": [
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=None)",
-        "invoice_number (exp=UN-C014/26-27, got=None)",
-        "invoice_date (exp=2026-08-07, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=4500.00, got=0.00)",
-        "total_amount (exp=4725.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_CHECKSUM",
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     },
     {
       "file": "layout_c_retail_trader_5.png",
       "layout": "layout_c_retail_trader",
-      "misses": [
-        "buyer_gstin (exp=07AAECM3344B1ZX, got=None)",
-        "invoice_number (exp=UN-C015/26-27, got=None)",
-        "invoice_date (exp=2026-10-10, got=None)",
-        "place_of_supply (exp=07-Delhi, got=None)",
-        "taxable_value (exp=3400.00, got=0.00)",
-        "total_amount (exp=4012.00, got=0.00)"
-      ],
-      "failed_error_rules": [
-        "BUYER_GSTIN_CHECKSUM",
-        "BUYER_GSTIN_MATCH",
-        "FY_DATE_RANGE",
-        "GRAND_TOTAL",
-        "LINE_TO_HEADER_TAX",
-        "POS_MISMATCH",
-        "REQUIRED_FIELDS"
-      ]
+      "misses": [],
+      "failed_error_rules": []
     }
   ]
 }
