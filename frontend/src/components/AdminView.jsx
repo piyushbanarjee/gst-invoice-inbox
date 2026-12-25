@@ -270,12 +270,12 @@ export default function AdminView({ clients, selectedClientId, onClientsChanged 
                 />
               </div>
               <div className="field">
-                <label htmlFor="adm-user-pass">Password</label>
+                <label htmlFor="adm-user-pass">Password (min 10 chars)</label>
                 <input
                   id="adm-user-pass"
                   type="password"
                   required
-                  minLength={4}
+                  minLength={10}
                   value={newUser.password}
                   onChange={(e) => setNewUser((p) => ({ ...p, password: e.target.value }))}
                 />

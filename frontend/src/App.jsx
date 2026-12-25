@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiJson, getStoredToken, setStoredToken } from './api.js';
 import AdminView from './components/AdminView.jsx';
+import ChangePasswordView from './components/ChangePasswordView.jsx';
 import ExportsView from './components/ExportsView.jsx';
 import LoginView from './components/LoginView.jsx';
 import ReviewView from './components/ReviewView.jsx';
@@ -174,6 +175,16 @@ export default function App() {
 
   if (!user) {
     return <LoginView onLogin={setUser} />;
+  }
+
+  if (user.must_change_password) {
+    return (
+      <ChangePasswordView
+        user={user}
+        onChanged={(updated) => setUser(updated)}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   return (

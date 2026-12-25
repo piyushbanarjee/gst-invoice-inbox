@@ -27,6 +27,12 @@ class UserRead(BaseModel):
     full_name: str
     role: UserRole
     is_active: bool
+    must_change_password: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 class TokenResponse(BaseModel):
@@ -69,13 +75,13 @@ class FinancialYearCreateRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     full_name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=4, max_length=128)
+    password: str = Field(min_length=10, max_length=128)
     role: UserRole = UserRole.STAFF
 
 
 class UserUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
-    password: Optional[str] = Field(default=None, min_length=4, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=10, max_length=128)
 
     @field_validator("is_active", "password", mode="after")
     @classmethod

@@ -171,18 +171,21 @@ def seed_database(session: Session | None = None, load_samples: bool = True) -> 
             full_name="Firm Admin",
             password_hash=hash_password("admin123"),
             role=UserRole.ADMIN,
+            must_change_password=True,
         )
         staff_a = User(
             email="staff.a@ca-firm.local",
             full_name="Ananya Sharma (Staff A)",
             password_hash=hash_password("staff123"),
             role=UserRole.STAFF,
+            must_change_password=True,
         )
         staff_b = User(
             email="staff.b@ca-firm.local",
             full_name="Rohan Verma (Staff B)",
             password_hash=hash_password("staff123"),
             role=UserRole.STAFF,
+            must_change_password=True,
         )
         client_a = Client(
             name="Client A - Metro Healthcare Clinics",
