@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -12,6 +13,11 @@ from app.schemas.invoice import (
     LineItemRead,
     ValidationResultRead,
 )
+
+Money = Annotated[Decimal, Field(max_digits=14, decimal_places=2, allow_inf_nan=False)]
+RoundOff = Annotated[Decimal, Field(max_digits=10, decimal_places=2, allow_inf_nan=False)]
+Quantity = Annotated[Decimal, Field(max_digits=12, decimal_places=2, allow_inf_nan=False)]
+GstRate = Annotated[Decimal, Field(max_digits=5, decimal_places=2, allow_inf_nan=False)]
 
 
 class LoginRequest(BaseModel):
@@ -33,6 +39,13 @@ class UserRead(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def password_fits_bcrypt(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes.")
+        return value
 
 
 class TokenResponse(BaseModel):
@@ -78,10 +91,24 @@ class UserCreateRequest(BaseModel):
     password: str = Field(min_length=10, max_length=128)
     role: UserRole = UserRole.STAFF
 
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes.")
+        return value
+
 
 class UserUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=10, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes.")
+        return value
 
     @field_validator("is_active", "password", mode="after")
     @classmethod
@@ -174,11 +201,11 @@ class LineItemUpdateItem(BaseModel):
     id: Optional[int] = None
     description: str = Field(min_length=1, max_length=512)
     hsn_sac: Optional[str] = Field(default=None, max_length=16)
-    quantity: Decimal
-    unit_price: Decimal
-    taxable_amount: Decimal
-    gst_rate: Decimal
-    line_total: Decimal
+    quantity: Quantity
+    unit_price: Money
+    taxable_amount: Money
+    gst_rate: GstRate
+    line_total: Money
 
     @field_validator(
         "quantity",
@@ -202,12 +229,12 @@ class InvoiceUpdateRequest(BaseModel):
     invoice_number: Optional[str] = None
     invoice_date: Optional[date] = None
     place_of_supply: Optional[str] = None
-    taxable_value: Optional[Decimal] = None
-    cgst_amount: Optional[Decimal] = None
-    sgst_amount: Optional[Decimal] = None
-    igst_amount: Optional[Decimal] = None
-    round_off: Optional[Decimal] = None
-    total_amount: Optional[Decimal] = None
+    taxable_value: Optional[Money] = None
+    cgst_amount: Optional[Money] = None
+    sgst_amount: Optional[Money] = None
+    igst_amount: Optional[Money] = None
+    round_off: Optional[RoundOff] = None
+    total_amount: Optional[Money] = None
     line_items: Optional[list[LineItemUpdateItem]] = None
 
     @field_validator(
@@ -229,6 +256,10 @@ class InvoiceUpdateRequest(BaseModel):
 class InvoiceApproveRequest(BaseModel):
     pos_override_reason: Optional[str] = None
     confirm_no_line_items: bool = False
+
+
+class InvoiceReopenRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class InvoiceDetailResponse(BaseModel):

@@ -8,8 +8,8 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function LoginView({ onLogin }) {
-  const [email, setEmail] = useState('admin@ca-firm.local');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -72,7 +72,7 @@ export default function LoginView({ onLogin }) {
           </button>
         </form>
 
-        <div className="demo-box">
+        {import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true' && <div className="demo-box">
           <strong>Demo Credentials (click to fill)</strong>
           <div className="demo-creds">
             {DEMO_ACCOUNTS.map((acct) => (
@@ -92,7 +92,7 @@ export default function LoginView({ onLogin }) {
               </button>
             ))}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

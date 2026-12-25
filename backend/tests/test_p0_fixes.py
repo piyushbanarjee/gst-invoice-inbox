@@ -12,7 +12,7 @@ from sqlmodel import Session, SQLModel, select
 from app.db.seed import CLIENT_A_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
-from app.models.entities import Client, Document, DocumentStatus, FinancialYear, Invoice
+from app.models.entities import Client, Document, DocumentStatus, FinancialYear, Invoice, User
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_DIR = REPO_ROOT / "sample_data"
@@ -49,6 +49,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict, None
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
         seed_database(session=session, load_samples=False)
+        for u in session.exec(select(User)).all():
+            u.must_change_password = False
+            session.add(u)
+        session.commit()
         client_a = session.exec(select(Client).where(Client.gstin == CLIENT_A_GSTIN)).one()
         fy_a = session.exec(select(FinancialYear).where(FinancialYear.client_id == client_a.id)).one()
 

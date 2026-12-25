@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -7,6 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.entities import DocumentStatus, ValidationSeverity
 
 ExtractionMethod = Literal["pdf_text", "tesseract_ocr"]
+Money = Annotated[Decimal, Field(max_digits=14, decimal_places=2, allow_inf_nan=False)]
+RoundOff = Annotated[Decimal, Field(max_digits=10, decimal_places=2, allow_inf_nan=False)]
+Quantity = Annotated[Decimal, Field(max_digits=12, decimal_places=2, allow_inf_nan=False)]
+GstRate = Annotated[Decimal, Field(max_digits=5, decimal_places=2, allow_inf_nan=False)]
 
 
 class ExtractedLineItem(BaseModel):
@@ -14,11 +19,11 @@ class ExtractedLineItem(BaseModel):
 
     description: str
     hsn_sac: Optional[str] = None
-    quantity: Decimal = Decimal("1.00")
-    unit_price: Decimal = Decimal("0.00")
-    taxable_amount: Decimal = Decimal("0.00")
-    gst_rate: Decimal = Decimal("0.00")
-    line_total: Decimal = Decimal("0.00")
+    quantity: Quantity = Decimal("1.00")
+    unit_price: Money = Decimal("0.00")
+    taxable_amount: Money = Decimal("0.00")
+    gst_rate: GstRate = Decimal("0.00")
+    line_total: Money = Decimal("0.00")
 
 
 class ExtractedInvoice(BaseModel):
@@ -31,12 +36,12 @@ class ExtractedInvoice(BaseModel):
     invoice_number: Optional[str] = None
     invoice_date: Optional[date] = None
     place_of_supply: Optional[str] = None
-    taxable_value: Decimal = Decimal("0.00")
-    cgst_amount: Decimal = Decimal("0.00")
-    sgst_amount: Decimal = Decimal("0.00")
-    igst_amount: Decimal = Decimal("0.00")
-    round_off: Decimal = Decimal("0.00")
-    total_amount: Decimal = Decimal("0.00")
+    taxable_value: Money = Decimal("0.00")
+    cgst_amount: Money = Decimal("0.00")
+    sgst_amount: Money = Decimal("0.00")
+    igst_amount: Money = Decimal("0.00")
+    round_off: RoundOff = Decimal("0.00")
+    total_amount: Money = Decimal("0.00")
     line_items: list[ExtractedLineItem] = Field(default_factory=list)
     extraction_method: ExtractionMethod
     raw_text: str = ""

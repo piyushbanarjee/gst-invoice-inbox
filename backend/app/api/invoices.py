@@ -26,6 +26,7 @@ from app.schemas.api import (
     AuditLogRead,
     InvoiceApproveRequest,
     InvoiceDetailResponse,
+    InvoiceReopenRequest,
     InvoiceUpdateRequest,
 )
 from app.schemas.invoice import (
@@ -270,8 +271,8 @@ def update_invoice(
 
 
 @router.post("/invoices/{invoice_id}/reopen", response_model=InvoiceDetailResponse)
-def reopen_invoice(invoice_id: int, payload: dict, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)) -> InvoiceDetailResponse:
-    reason = str(payload.get("reason", "")).strip()
+def reopen_invoice(invoice_id: int, payload: InvoiceReopenRequest, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)) -> InvoiceDetailResponse:
+    reason = payload.reason.strip()
     if not reason:
         raise HTTPException(status_code=422, detail="A reason is required to reopen an invoice.")
     invoice = _get_invoice_with_access(invoice_id, current_user, session)
@@ -303,6 +304,12 @@ def _transition_review_status(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Associated document not found.",
+        )
+
+    if document.status not in (DocumentStatus.NEEDS_REVIEW, DocumentStatus.EXTRACTED):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot transition invoice from {document.status.value} to {target_status.value}.",
         )
 
     old_status = document.status.value
@@ -337,6 +344,14 @@ def approve_invoice(
     session: Session = Depends(get_session),
 ) -> InvoiceDetailResponse:
     invoice = _get_invoice_with_access(invoice_id, current_user, session)
+    document = session.get(Document, invoice.document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Associated document not found.")
+    if document.status not in (DocumentStatus.NEEDS_REVIEW, DocumentStatus.EXTRACTED):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot transition invoice from {document.status.value} to approved.",
+        )
     if not (invoice.supplier_name or "").strip():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

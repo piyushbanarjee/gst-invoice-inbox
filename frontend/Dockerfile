@@ -1,8 +1,11 @@
-FROM node:22-alpine AS build
+FROM node:26.15-alpine AS build
+
+ARG VITE_ENABLE_DEMO_LOGIN=false
+ENV VITE_ENABLE_DEMO_LOGIN=${VITE_ENABLE_DEMO_LOGIN}
 
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN npm ci || npm install
+RUN npm ci
 
 COPY . .
 RUN npm run build

@@ -12,7 +12,7 @@ from app.core.security import DEFAULT_DEV_SECRET, validate_jwt_secret
 from app.db.seed import CLIENT_A_GSTIN, CLIENT_B_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
-from app.models.entities import Client, Document, FailedIngestion
+from app.models.entities import Client, Document, FailedIngestion, User
 from app.services.watcher import scan_watch_folder_once
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -75,8 +75,8 @@ def _login(tc: TestClient, email: str, password: str) -> dict:
     return tc.post("/api/auth/login", json={"email": email, "password": password})
 
 
-def test_jwt_secret_enforced_when_not_seeding(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SEED_ON_STARTUP", "false")
+def test_jwt_secret_is_always_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SEED_ON_STARTUP", "true")
     for bad in ("", DEFAULT_DEV_SECRET, "too-short"):
         monkeypatch.setenv("JWT_SECRET", bad)
         with pytest.raises(RuntimeError):
@@ -84,6 +84,25 @@ def test_jwt_secret_enforced_when_not_seeding(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setenv("JWT_SECRET", "a-strong-non-default-secret-99999")
     assert validate_jwt_secret() == "a-strong-non-default-secret-99999"
+
+
+def test_forced_password_change_blocks_application_api(env: dict) -> None:
+    tc: TestClient = env["tc"]
+    login = _login(tc, "staff.a@ca-firm.local", "staff123")
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    assert tc.get("/api/auth/me", headers=headers).status_code == 200
+    blocked = tc.get("/api/clients", headers=headers)
+    assert blocked.status_code == 403
+    assert "Change your password" in blocked.json()["detail"]
+
+    changed = tc.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "staff123", "new_password": "A-new-password-2026"},
+    )
+    assert changed.status_code == 200
+    assert tc.get("/api/clients", headers=headers).status_code == 200
 
 
 def test_login_rate_limiting_returns_429(env: dict, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,6 +130,14 @@ def test_password_length_and_must_change_password_flow(env: dict) -> None:
     assert login_resp.status_code == 200
     assert login_resp.json()["user"]["must_change_password"] is True
     staff_hdr = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    # bcrypt's 72-byte limit is surfaced as request validation, not a server error.
+    too_long = tc.post(
+        "/api/auth/change-password",
+        headers=staff_hdr,
+        json={"current_password": "staff123", "new_password": "A" * 73},
+    )
+    assert too_long.status_code == 422
 
     # Short new password rejected with 422
     assert (
@@ -140,6 +167,11 @@ def test_password_length_and_must_change_password_flow(env: dict) -> None:
     assert ok.json()["must_change_password"] is False
 
     # Admin creating user with short password fails with 422; reset sets must_change_password
+    session: Session = env["session"]
+    admin_user = session.exec(select(User).where(User.email == "admin@ca-firm.local")).one()
+    admin_user.must_change_password = False
+    session.add(admin_user)
+    session.commit()
     admin_login = _login(tc, "admin@ca-firm.local", "admin123")
     admin_hdr = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
     assert (
@@ -201,6 +233,10 @@ def test_per_client_watcher_and_failed_ingestions_endpoint(
     assert len(all_failures) == 2
 
     # Endpoint respects per-client isolation
+    for u in session.exec(select(User)).all():
+        u.must_change_password = False
+        session.add(u)
+    session.commit()
     admin_hdr = {"Authorization": f"Bearer {_login(tc, 'admin@ca-firm.local', 'admin123').json()['access_token']}"}
     staff_a_hdr = {"Authorization": f"Bearer {_login(tc, 'staff.a@ca-firm.local', 'staff123').json()['access_token']}"}
 

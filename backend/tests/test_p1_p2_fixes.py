@@ -21,6 +21,7 @@ from app.models.entities import (
     FinancialYear,
     Invoice,
     LineItem,
+    User,
     ValidationSeverity,
 )
 from app.services import gst_validator
@@ -61,6 +62,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict, None
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
         seed_database(session=session, load_samples=False)
+        for u in session.exec(select(User)).all():
+            u.must_change_password = False
+            session.add(u)
+        session.commit()
         client_a = session.exec(select(Client).where(Client.gstin == CLIENT_A_GSTIN)).one()
         fy_a = session.exec(select(FinancialYear).where(FinancialYear.client_id == client_a.id)).one()
 

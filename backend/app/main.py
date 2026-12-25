@@ -19,7 +19,7 @@ async def lifespan(_app: FastAPI):
     validate_jwt_secret()
     create_db_and_tables()
     documents.get_upload_dir()
-    if os.getenv("SEED_ON_STARTUP", "true").lower() != "false":
+    if os.getenv("SEED_ON_STARTUP", "false").strip().lower() == "true":
         seed_database()
     watcher_task = start_watcher_if_enabled()
     try:

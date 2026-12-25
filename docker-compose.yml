@@ -6,8 +6,8 @@ services:
       DATABASE_URL: sqlite:////data/gst_inbox.db
       UPLOAD_DIR: /data/uploads
       SAMPLE_DATA_DIR: /sample_data
-      JWT_SECRET: ${JWT_SECRET:-dev-only-gst-inbox-secret-change-in-production}
-      SEED_ON_STARTUP: ${SEED_ON_STARTUP:-true}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a strong random secret}
+      SEED_ON_STARTUP: ${SEED_ON_STARTUP:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}

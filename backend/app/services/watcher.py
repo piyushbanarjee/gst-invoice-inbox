@@ -23,6 +23,7 @@ from app.models.entities import (
 from app.services.pipeline import process_document
 
 logger = logging.getLogger(__name__)
+MAX_WATCH_FILE_BYTES = 20 * 1024 * 1024
 _RESERVED_FOLDERS = {"processed", "failed"}
 
 
@@ -134,13 +135,17 @@ def _ingest_folder_files(
         stored_filename = f"{uuid4().hex}{ext}"
         dest = upload_dir / stored_filename
         try:
-            if not src.read_bytes().startswith(MAGIC_PREFIXES[ext]):
+            if src.stat().st_size > MAX_WATCH_FILE_BYTES:
+                raise ValueError("File exceeds the 20 MB watched-folder limit.")
+            with src.open("rb") as source_file:
+                signature = source_file.read(len(MAGIC_PREFIXES[ext]))
+            if not signature.startswith(MAGIC_PREFIXES[ext]):
                 raise ValueError("File signature does not match extension.")
             shutil.copy2(src, dest)
             doc = Document(
                 client_id=client.id,  # type: ignore[arg-type]
                 financial_year_id=fy.id,  # type: ignore[arg-type]
-                original_filename=src.name,
+                original_filename=src.name[:255],
                 stored_filename=stored_filename,
                 mime_type=EXT_MIME_MAP[ext],
                 file_size_bytes=dest.stat().st_size,
@@ -211,10 +216,28 @@ def scan_watch_folder_once(
             logger.warning("Watch folder skipped: no active admin/configured watcher user.")
             return 0
 
+        configured_client_id = os.getenv("WATCH_FOLDER_CLIENT_ID", "").strip()
+        if configured_client_id:
+            try:
+                root_client_id = int(configured_client_id)
+            except ValueError:
+                logger.error("WATCH_FOLDER_CLIENT_ID must be a numeric client ID")
+                root_client_id = 0
+            root_client = session.get(Client, root_client_id) if root_client_id else None
+            root_fy = (
+                _latest_fy_for_client(session, root_client.id)
+                if root_client is not None and root_client.id is not None
+                else None
+            )
+            if root_client is None or root_fy is None:
+                logger.error("Watch-folder root target client or financial year is unavailable")
+            else:
+                ingested += _ingest_folder_files(session, watch_path, root_client, root_fy, user)
+
         for subdir in subdirs:
             client = resolve_client_for_folder(session, subdir.name)
             if client is None or client.id is None:
-                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".")):
+                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_EXTENSIONS):
                     _record_failure(
                         session,
                         filename=f"{subdir.name}/{src.name}",
@@ -227,7 +250,7 @@ def scan_watch_folder_once(
 
             fy = _latest_fy_for_client(session, client.id)
             if fy is None or fy.id is None:
-                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".")):
+                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_EXTENSIONS):
                     _record_failure(
                         session,
                         filename=src.name,
@@ -244,10 +267,10 @@ def scan_watch_folder_once(
 
 
 async def watch_folder_loop(watch_path: Path, interval_seconds: float) -> None:
-    watch_path.mkdir(parents=True, exist_ok=True)
-    logger.info("Watching per-client folders under %s every %.1fs", watch_path, interval_seconds)
+    logger.info("Watching folders under %s every %.1fs", watch_path, interval_seconds)
     while True:
         try:
+            watch_path.mkdir(parents=True, exist_ok=True)
             await asyncio.to_thread(scan_watch_folder_once, watch_path)
         except Exception as exc:
             logger.error("Watch folder poll error: %s", exc)

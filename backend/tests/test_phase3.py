@@ -16,7 +16,7 @@ from sqlmodel import Session, SQLModel, select
 from app.db.seed import CLIENT_A_GSTIN, seed_database
 from app.db.session import get_session
 from app.main import app
-from app.models.entities import Client, FinancialYear
+from app.models.entities import Client, FinancialYear, User
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_DIR = REPO_ROOT / "sample_data"
@@ -67,6 +67,10 @@ def phase3_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dic
         assert seed_database(session=session, load_samples=False) is True
         # Second call must be idempotent no-op
         assert seed_database(session=session, load_samples=False) is False
+        for u in session.exec(select(User)).all():
+            u.must_change_password = False
+            session.add(u)
+        session.commit()
 
         clients = session.exec(select(Client).order_by(Client.name)).all()
         client_a, client_b = clients[0], clients[1]

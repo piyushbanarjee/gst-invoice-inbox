@@ -1,12 +1,12 @@
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
-import os
 import logging
+import os
 import time
 from typing import Optional
 
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 import jwt
 from sqlmodel import Session, select
@@ -20,22 +20,19 @@ logger = logging.getLogger(__name__)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
-MIN_JWT_SECRET_LENGTH = 16
+MIN_JWT_SECRET_LENGTH = 32
 MIN_PASSWORD_LENGTH = 10
 _login_failures: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
 
 def validate_jwt_secret() -> str:
     secret = os.getenv("JWT_SECRET", "").strip()
-    seed_mode = os.getenv("SEED_ON_STARTUP", "true").strip().lower() != "false"
-    if not seed_mode:
-        if not secret or secret == DEFAULT_DEV_SECRET or len(secret) < MIN_JWT_SECRET_LENGTH:
-            raise RuntimeError(
-                f"JWT_SECRET must be set to a strong non-default value "
-                f"(at least {MIN_JWT_SECRET_LENGTH} characters) when SEED_ON_STARTUP=false."
-            )
-        return secret
-    return secret or DEFAULT_DEV_SECRET
+    if not secret or secret == DEFAULT_DEV_SECRET or len(secret) < MIN_JWT_SECRET_LENGTH:
+        raise RuntimeError(
+            f"JWT_SECRET must be set to a strong non-default value "
+            f"(at least {MIN_JWT_SECRET_LENGTH} characters)."
+        )
+    return secret
 
 
 def _jwt_secret() -> str:
@@ -96,7 +93,10 @@ def _jwt_expire_hours() -> int:
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    password_bytes = password.encode("utf-8")
+    if len(password_bytes) > 72:
+        raise ValueError("Passwords must be at most 72 UTF-8 bytes.")
+    return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain_password: str, password_hash: str) -> bool:
@@ -121,6 +121,7 @@ def create_access_token(user: User) -> str:
 
 
 def get_current_user(
+    request: Request,
     token: str = Depends(oauth2_scheme),
     session: Session = Depends(get_session),
 ) -> User:
@@ -138,6 +139,14 @@ def get_current_user(
     user = session.get(User, user_id)
     if user is None or not user.is_active:
         raise credentials_error
+    if user.must_change_password and request.url.path not in {
+        "/api/auth/me",
+        "/api/auth/change-password",
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Change your password before using the application.",
+        )
     return user
 
 
