@@ -75,7 +75,22 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `WATCH_FOLDER_FY_ID` | *(latest FY)* | Target financial year ID for auto-ingested files |
 | `WATCH_FOLDER_USER_EMAIL` | *(active admin fallback)* | Explicit active user attributed to watched-folder uploads |
 
-Processed watched-folder files are moved to `<watch_folder>/processed/` (failures move to `failed/`) so they are never re-ingested.
+Processed watched-folder files are moved to `<watch_folder>/processed/` (failures move to `failed/` and are recorded in `FailedIngestion`, visible via `GET /api/documents/failed` and in the UI) so they are never re-ingested.
+
+### Local Ollama Setup (Optional)
+
+By default, extraction runs purely with PyMuPDF / Tesseract OCR and the deterministic regex parser (zero external calls). To opt into local LLM structured extraction for complex third-party layouts:
+
+```bash
+# 1. Start Ollama locally and pull a JSON-capable model
+ollama pull qwen2.5:7b-instruct
+
+# 2. Configure env vars (in Docker on Linux/macOS, use host.docker.internal)
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:7b-instruct
+```
+
+The extractor calls `POST {OLLAMA_BASE_URL}/api/generate` with `format: ExtractedInvoice.model_json_schema()` and validates the JSON response via Pydantic. This path is optional and has not been benchmarked against the 150-invoice suite; if Ollama is unreachable, times out (`15s`), or returns invalid JSON, extraction cleanly falls back to the deterministic regex parser.
 
 ---
 

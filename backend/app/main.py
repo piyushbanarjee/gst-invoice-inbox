@@ -31,7 +31,7 @@ async def lifespan(_app: FastAPI):
                 await watcher_task
 
 
-app = FastAPI(title="GST Invoice Inbox API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="GST Invoice Inbox API", version="1.0.0", lifespan=lifespan)
 
 cors_origins = [
     o.strip()

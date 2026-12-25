@@ -1,6 +1,6 @@
 [project]
 name = "backend"
-version = "0.1.0"
+version = "1.0.0"
 description = "Multi-client GST invoice inbox API with PDF/OCR extraction, validation, review workflow, audit logging, and Tally/CSV exports"
 readme = "README.md"
 authors = [
