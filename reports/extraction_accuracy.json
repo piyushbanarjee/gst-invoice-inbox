@@ -1,6 +1,6 @@
 {
   "total_invoices": 150,
-  "elapsed_seconds": 50.32,
+  "elapsed_seconds": 101.81,
   "field_accuracy": {
     "pdf": {
       "count": 100,
@@ -71,14 +71,14 @@
       "count": 50,
       "fields": {
         "supplier_gstin": {
-          "hits": 42,
+          "hits": 41,
           "total": 50,
-          "accuracy_pct": 84.0
+          "accuracy_pct": 82.0
         },
         "buyer_gstin": {
-          "hits": 46,
+          "hits": 50,
           "total": 50,
-          "accuracy_pct": 92.0
+          "accuracy_pct": 100.0
         },
         "invoice_number": {
           "hits": 49,
@@ -91,9 +91,9 @@
           "accuracy_pct": 100.0
         },
         "place_of_supply": {
-          "hits": 49,
+          "hits": 50,
           "total": 50,
-          "accuracy_pct": 98.0
+          "accuracy_pct": 100.0
         },
         "taxable_value": {
           "hits": 50,
@@ -101,19 +101,19 @@
           "accuracy_pct": 100.0
         },
         "cgst_amount": {
-          "hits": 49,
+          "hits": 50,
           "total": 50,
-          "accuracy_pct": 98.0
+          "accuracy_pct": 100.0
         },
         "sgst_amount": {
-          "hits": 49,
+          "hits": 50,
           "total": 50,
-          "accuracy_pct": 98.0
+          "accuracy_pct": 100.0
         },
         "igst_amount": {
-          "hits": 46,
+          "hits": 48,
           "total": 50,
-          "accuracy_pct": 92.0
+          "accuracy_pct": 96.0
         },
         "round_off": {
           "hits": 50,
@@ -126,9 +126,9 @@
           "accuracy_pct": 100.0
         },
         "line_count": {
-          "hits": 24,
+          "hits": 45,
           "total": 50,
-          "accuracy_pct": 48.0
+          "accuracy_pct": 90.0
         }
       }
     },
@@ -136,14 +136,14 @@
       "count": 150,
       "fields": {
         "supplier_gstin": {
-          "hits": 142,
+          "hits": 141,
           "total": 150,
-          "accuracy_pct": 94.67
+          "accuracy_pct": 94.0
         },
         "buyer_gstin": {
-          "hits": 146,
+          "hits": 150,
           "total": 150,
-          "accuracy_pct": 97.33
+          "accuracy_pct": 100.0
         },
         "invoice_number": {
           "hits": 149,
@@ -156,9 +156,9 @@
           "accuracy_pct": 100.0
         },
         "place_of_supply": {
-          "hits": 149,
+          "hits": 150,
           "total": 150,
-          "accuracy_pct": 99.33
+          "accuracy_pct": 100.0
         },
         "taxable_value": {
           "hits": 150,
@@ -166,19 +166,19 @@
           "accuracy_pct": 100.0
         },
         "cgst_amount": {
-          "hits": 149,
+          "hits": 150,
           "total": 150,
-          "accuracy_pct": 99.33
+          "accuracy_pct": 100.0
         },
         "sgst_amount": {
-          "hits": 149,
+          "hits": 150,
           "total": 150,
-          "accuracy_pct": 99.33
+          "accuracy_pct": 100.0
         },
         "igst_amount": {
-          "hits": 146,
+          "hits": 148,
           "total": 150,
-          "accuracy_pct": 97.33
+          "accuracy_pct": 98.67
         },
         "round_off": {
           "hits": 150,
@@ -191,9 +191,9 @@
           "accuracy_pct": 100.0
         },
         "line_count": {
-          "hits": 124,
+          "hits": 145,
           "total": 150,
-          "accuracy_pct": 82.67
+          "accuracy_pct": 96.67
         }
       }
     }
@@ -233,9 +233,9 @@
   },
   "clean_invoices": {
     "total": 110,
-    "false_positive_error_flags": 7
+    "false_positive_error_flags": 10
   },
-  "ocr_failure_count": 32,
+  "ocr_failure_count": 15,
   "ocr_failure_samples": [
     {
       "file": "images/invoice_102.png",
@@ -247,25 +247,9 @@
       },
       "misses": [
         {
-          "field": "line_count",
-          "expected": 2,
-          "got": 1
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_105.png",
-      "effects": {
-        "rotation_deg": 1.71,
-        "noise_sigma": 3.31,
-        "blurred": false,
-        "blur_radius": 0.0
-      },
-      "misses": [
-        {
-          "field": "line_count",
-          "expected": 4,
-          "got": 3
+          "field": "supplier_gstin",
+          "expected": "07AABCY2345J1Z8",
+          "got": "07AABCY2345)1Z8"
         }
       ]
     },
@@ -276,22 +260,6 @@
         "noise_sigma": 6.24,
         "blurred": true,
         "blur_radius": 0.32
-      },
-      "misses": [
-        {
-          "field": "igst_amount",
-          "expected": "15130.17",
-          "got": "15.00"
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_107.png",
-      "effects": {
-        "rotation_deg": 0.8,
-        "noise_sigma": 4.91,
-        "blurred": false,
-        "blur_radius": 0.0
       },
       "misses": [
         {
@@ -313,39 +281,7 @@
         {
           "field": "supplier_gstin",
           "expected": "27AABCS9012F1ZJ",
-          "got": "27AABCS9012F12Z"
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_109.png",
-      "effects": {
-        "rotation_deg": 1.45,
-        "noise_sigma": 4.41,
-        "blurred": false,
-        "blur_radius": 0.0
-      },
-      "misses": [
-        {
-          "field": "line_count",
-          "expected": 4,
-          "got": 2
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_111.png",
-      "effects": {
-        "rotation_deg": -1.71,
-        "noise_sigma": 5.3,
-        "blurred": true,
-        "blur_radius": 0.36
-      },
-      "misses": [
-        {
-          "field": "line_count",
-          "expected": 2,
-          "got": 1
+          "got": "27AABCS9012F1Z)"
         }
       ]
     },
@@ -361,17 +297,7 @@
         {
           "field": "supplier_gstin",
           "expected": "27AABCS9012F1ZJ",
-          "got": "19AAECS7788D1ZU"
-        },
-        {
-          "field": "buyer_gstin",
-          "expected": "19AAECS7788D1ZU",
-          "got": null
-        },
-        {
-          "field": "line_count",
-          "expected": 4,
-          "got": 3
+          "got": "27AABCS9012F1Z)"
         }
       ]
     },
@@ -385,25 +311,9 @@
       },
       "misses": [
         {
-          "field": "line_count",
-          "expected": 2,
-          "got": 1
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_114.png",
-      "effects": {
-        "rotation_deg": -1.53,
-        "noise_sigma": 3.7,
-        "blurred": true,
-        "blur_radius": 0.35
-      },
-      "misses": [
-        {
-          "field": "line_count",
-          "expected": 4,
-          "got": 1
+          "field": "igst_amount",
+          "expected": "12507.84",
+          "got": "1507.84"
         }
       ]
     },
@@ -424,6 +334,22 @@
       ]
     },
     {
+      "file": "images/invoice_119.png",
+      "effects": {
+        "rotation_deg": -1.32,
+        "noise_sigma": 3.7,
+        "blurred": true,
+        "blur_radius": 0.49
+      },
+      "misses": [
+        {
+          "field": "supplier_gstin",
+          "expected": "27AAACA1234B1ZI",
+          "got": "27AAACA1234B12ZI"
+        }
+      ]
+    },
+    {
       "file": "images/invoice_120.png",
       "effects": {
         "rotation_deg": 1.66,
@@ -436,6 +362,11 @@
           "field": "supplier_gstin",
           "expected": "27AAACA1234B1ZI",
           "got": "27AAACA1234B12ZI"
+        },
+        {
+          "field": "invoice_number",
+          "expected": "INV/26-27/AIS-008",
+          "got": "INV/26-27/AlS-008"
         }
       ]
     },
@@ -451,49 +382,108 @@
         {
           "field": "supplier_gstin",
           "expected": "27AABCS9012F1ZJ",
-          "got": "27AABCS9012F12Z"
+          "got": "27AABCS9012F1Z)"
         }
       ]
     },
     {
-      "file": "images/invoice_122.png",
+      "file": "images/invoice_127.png",
       "effects": {
-        "rotation_deg": -1.72,
-        "noise_sigma": 2.93,
+        "rotation_deg": -0.88,
+        "noise_sigma": 4.06,
         "blurred": true,
-        "blur_radius": 0.33
+        "blur_radius": 0.62
       },
       "misses": [
         {
           "field": "igst_amount",
-          "expected": "12366.09",
-          "got": "9.00"
-        },
-        {
-          "field": "line_count",
-          "expected": 3,
-          "got": 0
-        }
-      ]
-    },
-    {
-      "file": "images/invoice_123.png",
-      "effects": {
-        "rotation_deg": 0.64,
-        "noise_sigma": 4.58,
-        "blurred": true,
-        "blur_radius": 0.32
-      },
-      "misses": [
-        {
-          "field": "igst_amount",
-          "expected": "16.32",
-          "got": "16.00"
+          "expected": "6699.42",
+          "got": "7.00"
         },
         {
           "field": "line_count",
           "expected": 1,
           "got": 0
+        }
+      ]
+    },
+    {
+      "file": "images/invoice_134.png",
+      "effects": {
+        "rotation_deg": 1.17,
+        "noise_sigma": 5.81,
+        "blurred": false,
+        "blur_radius": 0.0
+      },
+      "misses": [
+        {
+          "field": "line_count",
+          "expected": 3,
+          "got": 2
+        }
+      ]
+    },
+    {
+      "file": "images/invoice_139.png",
+      "effects": {
+        "rotation_deg": -0.79,
+        "noise_sigma": 4.65,
+        "blurred": false,
+        "blur_radius": 0.0
+      },
+      "misses": [
+        {
+          "field": "line_count",
+          "expected": 1,
+          "got": 0
+        }
+      ]
+    },
+    {
+      "file": "images/invoice_141.png",
+      "effects": {
+        "rotation_deg": -0.74,
+        "noise_sigma": 5.93,
+        "blurred": false,
+        "blur_radius": 0.0
+      },
+      "misses": [
+        {
+          "field": "supplier_gstin",
+          "expected": "27AAACA1234B1ZI",
+          "got": "27AAACA1234B1Z1"
+        }
+      ]
+    },
+    {
+      "file": "images/invoice_142.png",
+      "effects": {
+        "rotation_deg": 1.48,
+        "noise_sigma": 6.01,
+        "blurred": true,
+        "blur_radius": 0.3
+      },
+      "misses": [
+        {
+          "field": "supplier_gstin",
+          "expected": "27AABCS9012F1ZJ",
+          "got": "27AABCS9012F1Z)"
+        }
+      ]
+    },
+    {
+      "file": "images/invoice_147.png",
+      "effects": {
+        "rotation_deg": -1.28,
+        "noise_sigma": 4.18,
+        "blurred": false,
+        "blur_radius": 0.0
+      },
+      "misses": [
+        {
+          "field": "supplier_gstin",
+          "expected": "27AABCS9012F1ZJ",
+          "got": "27AABCS9012F1Z)"
         }
       ]
     }

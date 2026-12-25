@@ -9,7 +9,7 @@ import re
 from typing import Optional
 
 import httpx
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 import pymupdf
 import pytesseract
 
@@ -28,14 +28,15 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 _OCR_KEYWORDS = ("invoice", "gstin", "total", "taxable", "cgst", "sgst", "igst")
 
 _MONEY_TOKEN = r"-?\d[\d,]*(?:\.\d{1,2})?"
+_SUMMARY_MONEY_TOKEN = r"-?\d{1,3}(?:[,. ]\d{2,3})+(?:[.,]?\s*\.\s*|[., ]+)\d{2}|-?\d[\d,]*(?:\.\s*\d{1,2})?"
 _RATE_ANNOTATION_RE = re.compile(
     r"@?\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)|@\s*\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\s*%"
 )
 _INLINE_AMOUNT_RE = re.compile(
-    rf"(?:Rs[.,]?\s*|INR\s*)?({_MONEY_TOKEN})", re.IGNORECASE
+    rf"(?:Rs[.,]?\s*|INR\s*)?({_SUMMARY_MONEY_TOKEN})", re.IGNORECASE
 )
 _STANDALONE_AMOUNT_RE = re.compile(
-    rf"^\s*\|?\s*(?:Rs[.,]?\s*|INR\s*)?({_MONEY_TOKEN})\s*\|?\s*$",
+    rf"^\s*[\|¦\[\]]?\s*(?:Rs[.,]?\s*|INR\s*)?({_SUMMARY_MONEY_TOKEN})\s*[\|¦\[\]]?\s*$",
     re.IGNORECASE,
 )
 _INVOICE_NO_RE = re.compile(
@@ -50,7 +51,7 @@ _POS_RE = re.compile(
     r"Place\s+of\s+Supply\s*[:\-]\s*([^\n|]+)", re.IGNORECASE
 )
 _LABELED_GSTIN_RE = re.compile(
-    r"GSTIN\s*[:\-]?\s*([0-9A-Z]{15,16})\b", re.IGNORECASE
+    r"GSTIN\s*[:\-]?\s*([0-9A-Z\)]{15,16})(?=\s|$)", re.IGNORECASE
 )
 _ANY_GSTIN_RE = re.compile(
     r"\b(\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z])\b", re.IGNORECASE
@@ -60,14 +61,14 @@ _FOR_SIG_RE = re.compile(
     re.IGNORECASE,
 )
 _OCR_LINE_ITEM_RE = re.compile(
-    r"^\s*\|?\s*(?:(\d{1,2})\.?[\s|]+)?"
-    r"([A-Za-z][^\n|]*?)\s*\|?\s+"
-    r"(\d{4,8})\s*\|?\s+"
-    r"(\d+(?:\.\d{1,2})?)\s*\|?\s+"
-    r"([\d,]+\.\d{2})\s*\|?\s+"
-    r"([\d,]+\.\d{2})\s*\|?\s+"
-    r"(\d{1,2}(?:\.\d{1,2})?)\s*%\s*\|?\s+"
-    r"([\d,]+\.\d{2})\s*\|?\s*$"
+    r"^\s*[\|¦\[\]!]*\s*(?:(\d{1,2})[.,]?[\s\|¦\[\]!]+)?"
+    r"([A-Za-z0-9][^\n]*?)\s*[\|¦\[\]!]*\s+"
+    r"(\d{4,8})\s*[\|¦\[\]!]*\s+"
+    r"(\d+(?:\.\d{1,2})?)\s*[\|¦\[\]!]*\s+"
+    r"([\d,.]+\.\d{2})\s*[\|¦\[\]!]*\s+"
+    r"([\d,.]+\.\d{2})\s*[\|¦\[\]!]*\s+"
+    r"(\d{1,2}(?:\.\d{1,2})?)\s*%\s*[\|¦\[\]!]*\s+"
+    r"([\d,.]+\.\d{2})\s*[\|¦\[\]!.\s]*$"
 )
 _HEADER_STOP_WORDS = (
     "terms & declaration",
@@ -122,7 +123,16 @@ def _q2(value: Decimal) -> Decimal:
 
 
 def _to_decimal(raw: str) -> Decimal:
-    cleaned = raw.strip().replace(",", "").replace(" ", "").rstrip("|")
+    cleaned = raw.strip().rstrip("|¦][")
+    # Collapse spaces around decimal dot (e.g. "1 057. 05" -> "1057.05")
+    cleaned = re.sub(r"\s*\.\s*", ".", cleaned)
+    # Handle OCR space before final paise digits (e.g. "48.959 80" -> "48.959.80")
+    cleaned = re.sub(r"\s+(\d{2})$", r".\1", cleaned)
+    cleaned = cleaned.replace(",", "").replace(" ", "")
+    # Handle OCR thousands-separator dot glitches (e.g. "15.130.17" -> "15130.17")
+    if cleaned.count(".") > 1:
+        parts = cleaned.split(".")
+        cleaned = "".join(parts[:-1]) + "." + parts[-1]
     try:
         return _q2(Decimal(cleaned))
     except InvalidOperation:
@@ -139,6 +149,51 @@ def _parse_date(raw: str) -> Optional[date]:
     return None
 
 
+def _estimate_skew_angle(gray: Image.Image) -> float:
+    """Estimate small tilt (-3° to +3°) using horizontal projection-profile variance."""
+    w, h = gray.size
+    if w < 100 or h < 100:
+        return 0.0
+    scale = 400 / max(w, 1)
+    small = gray.resize((int(w * scale), int(h * scale)), Image.Resampling.BILINEAR)
+    sw, sh = small.size
+    # Ignore outer margins to avoid skewed desk/scanner borders
+    crop = small.crop((int(sw * 0.1), int(sh * 0.08), int(sw * 0.9), int(sh * 0.92)))
+    bw = crop.point(lambda p: 1 if p < 180 else 0, mode="L")
+
+    def _row_variance(angle: float) -> int:
+        rot = bw.rotate(angle, resample=Image.Resampling.NEAREST, fillcolor=0)
+        rw, rh = rot.size
+        data = rot.tobytes()
+        total = 0
+        for y in range(rh):
+            s = sum(data[y * rw : (y + 1) * rw])
+            total += s * s
+        return total
+
+    best_angle = 0.0
+    best_score = _row_variance(0.0)
+    for step in range(-30, 31, 2):  # -3.0° to +3.0° in 0.2° steps
+        if step == 0:
+            continue
+        angle = step / 10.0
+        score = _row_variance(angle)
+        if score > best_score:
+            best_score, best_angle = score, angle
+
+    # Fine refinement around coarse peak (±0.25° in 0.05° steps)
+    center = best_angle
+    for step in range(-5, 6):
+        if step == 0:
+            continue
+        angle = round(center + step * 0.05, 2)
+        score = _row_variance(angle)
+        if score > best_score:
+            best_score, best_angle = score, angle
+
+    return best_angle
+
+
 def _preprocess_image_for_ocr(image: Image.Image) -> Image.Image:
     img = ImageOps.exif_transpose(image)
     gray = ImageOps.grayscale(img)
@@ -148,7 +203,16 @@ def _preprocess_image_for_ocr(image: Image.Image) -> Image.Image:
             (int(gray.width * scale), int(gray.height * scale)),
             resample=Image.Resampling.BICUBIC,
         )
-    return ImageEnhance.Contrast(gray).enhance(1.4)
+    skew_angle = _estimate_skew_angle(gray)
+    if abs(skew_angle) >= 0.15:
+        gray = gray.rotate(
+            skew_angle,
+            resample=Image.Resampling.BICUBIC,
+            expand=False,
+            fillcolor=255,
+        )
+    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=3))
+    return ImageEnhance.Contrast(gray).enhance(1.3)
 
 
 def _ocr_text_score(text: str) -> int:

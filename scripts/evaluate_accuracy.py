@@ -127,11 +127,35 @@ def evaluate() -> dict[str, Any]:
     ocr_failures: list[dict[str, Any]] = []
     missed_errors: list[dict[str, Any]] = []
 
+    clients_by_gstin: dict[str, tuple[int, int]] = {}
+    fy_cache: dict[int, FinancialYear] = {}
+
+    def _get_client_fy(buyer_gstin: str, buyer_name: str) -> tuple[int, int]:
+        if buyer_gstin in clients_by_gstin:
+            return clients_by_gstin[buyer_gstin]
+        c = Client(name=buyer_name, gstin=buyer_gstin, state_code=buyer_gstin[:2])
+        session.add(c)
+        session.flush()
+        fy_row = FinancialYear(
+            client_id=c.id,  # type: ignore[arg-type]
+            label="2026-27",
+            start_date=date(2026, 4, 1),
+            end_date=date(2027, 3, 31),
+        )
+        session.add(fy_row)
+        session.flush()
+        clients_by_gstin[buyer_gstin] = (c.id, fy_row.id)  # type: ignore[assignment]
+        fy_cache[c.id] = fy_row  # type: ignore[index]
+        return c.id, fy_row.id  # type: ignore[return-value]
+
     try:
         for entry in sorted(gt, key=lambda e: e["id"]):
             file_type = entry["file_type"]
             file_path = SAMPLE_DIR / entry["relative_path"]
             extracted = extractor.extract(file_path, use_llm=False)
+            inv_client_id, inv_fy_id = _get_client_fy(
+                entry["buyer_gstin"], entry.get("buyer_name", "Eval Client")
+            )
 
             buckets[file_type]["count"] += 1
             buckets["overall"]["count"] += 1
@@ -158,8 +182,8 @@ def evaluate() -> dict[str, Any]:
 
             # Persist into in-memory DB so DUPLICATE_INVOICE runs realistically in order
             doc = Document(
-                client_id=client_id,
-                financial_year_id=fy_id,
+                client_id=inv_client_id,
+                financial_year_id=inv_fy_id,
                 original_filename=file_path.name,
                 stored_filename=f"{entry['id']}_{file_path.name}",
                 mime_type="application/pdf" if file_type == "pdf" else "image/png",
@@ -173,8 +197,8 @@ def evaluate() -> dict[str, Any]:
 
             inv = Invoice(
                 document_id=doc.id,  # type: ignore[arg-type]
-                client_id=client_id,
-                financial_year_id=fy_id,
+                client_id=inv_client_id,
+                financial_year_id=inv_fy_id,
                 supplier_name=extracted.supplier_name,
                 supplier_gstin=extracted.supplier_gstin,
                 buyer_gstin=extracted.buyer_gstin,
