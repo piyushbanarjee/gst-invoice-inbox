@@ -419,7 +419,10 @@ def _check_duplicate_invoice(
     if invoice.id is not None:
         stmt = stmt.where(Invoice.id != invoice.id)
 
-    earlier_matches: list[tuple[tuple[datetime, int], Invoice]] = []
+    current_is_approved = (
+        current_doc is not None and current_doc.status == DocumentStatus.APPROVED
+    )
+    matches: list[tuple[bool, tuple[datetime, int], Invoice]] = []
     for candidate, cand_doc in session.exec(stmt).all():
         cand_no = re.sub(r"[^A-Z0-9]", "", (candidate.invoice_number or "").upper())
         if cand_no != inv_no:
@@ -428,18 +431,27 @@ def _check_duplicate_invoice(
             _utc_key(cand_doc.created_at),
             candidate.id if candidate.id is not None else 0,
         )
-        if cand_key < current_key:
-            earlier_matches.append((cand_key, candidate))
+        is_earlier = cand_key < current_key
+        is_approved_later = (
+            not current_is_approved
+            and cand_doc.status == DocumentStatus.APPROVED
+            and cand_key > current_key
+        )
+        if is_earlier or is_approved_later:
+            matches.append((is_approved_later, cand_key, candidate))
 
-    if earlier_matches:
-        earlier_matches.sort(key=lambda pair: pair[0])
-        original = earlier_matches[0][1]
+    if matches:
+        matches.sort(key=lambda item: item[1])
+        is_approved_later, _cand_key, matched = matches[0]
+        qualifier = (
+            "already-approved invoice" if is_approved_later else "invoice"
+        )
         return _result(
             invoice.id,
             "DUPLICATE_INVOICE",
             ValidationSeverity.ERROR,
             False,
-            f"Duplicate invoice '{inv_no}' from supplier GSTIN '{sup}' already exists in this financial year (original invoice ID {original.id}).",
+            f"Duplicate invoice '{inv_no}' from supplier GSTIN '{sup}' already exists in this financial year ({qualifier} ID {matched.id}).",
             "invoice_number",
         )
 
@@ -506,6 +518,26 @@ def _check_required_fields(invoice: Invoice) -> list[ValidationResult]:
             )
         )
     return results
+
+
+def _check_supplier_name(invoice: Invoice) -> ValidationResult:
+    if (invoice.supplier_name or "").strip():
+        return _result(
+            invoice.id,
+            "SUPPLIER_NAME_REQUIRED",
+            ValidationSeverity.ERROR,
+            True,
+            "Supplier name is present.",
+            "supplier_name",
+        )
+    return _result(
+        invoice.id,
+        "SUPPLIER_NAME_REQUIRED",
+        ValidationSeverity.ERROR,
+        False,
+        "Supplier name is missing or blank.",
+        "supplier_name",
+    )
 
 
 def _check_buyer_gstin_checksum(invoice: Invoice) -> ValidationResult:
@@ -670,6 +702,7 @@ def validate_invoice(
 
     results: list[ValidationResult] = []
     results.extend(_check_required_fields(invoice))
+    results.append(_check_supplier_name(invoice))
     results.append(_check_non_negative_amounts(invoice))
     results.extend(_check_gstin_format(invoice))
     results.append(_check_gstin_checksum(invoice))

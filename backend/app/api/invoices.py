@@ -230,20 +230,20 @@ def update_invoice(
         invoice=invoice, line_items=line_items, session=session
     )
     has_duplicate = False
-    has_error = False
+    has_issue = False
     for vr in new_results:
         vr.invoice_id = invoice.id  # type: ignore[assignment]
         if vr.rule_code == "DUPLICATE_INVOICE" and not vr.passed:
             has_duplicate = True
-        if not vr.passed and vr.severity == ValidationSeverity.ERROR:
-            has_error = True
+        if not vr.passed:
+            has_issue = True
         session.add(vr)
 
     invoice.is_duplicate = has_duplicate
     session.add(invoice)
 
     new_status = (
-        DocumentStatus.NEEDS_REVIEW if has_error else DocumentStatus.EXTRACTED
+        DocumentStatus.NEEDS_REVIEW if has_issue else DocumentStatus.EXTRACTED
     )
     if changes_made or document.status not in (
         DocumentStatus.APPROVED,

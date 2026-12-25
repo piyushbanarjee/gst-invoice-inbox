@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 from uuid import uuid4
 
 from sqlalchemy.engine import Engine
@@ -25,6 +26,32 @@ from app.services.pipeline import process_document
 logger = logging.getLogger(__name__)
 MAX_WATCH_FILE_BYTES = 20 * 1024 * 1024
 _RESERVED_FOLDERS = {"processed", "failed"}
+_IGNORED_SUFFIXES = {".part", ".tmp"}
+FILE_STABILITY_DELAY_SECONDS = 0.1
+
+
+def _candidate_files(folder: Path) -> list[Path]:
+    return sorted(
+        p
+        for p in folder.iterdir()
+        if p.is_file()
+        and not p.name.startswith(".")
+        and p.suffix.lower() in ALLOWED_EXTENSIONS
+        and not any(p.name.lower().endswith(suffix) for suffix in _IGNORED_SUFFIXES)
+    )
+
+
+def _is_stable_file(path: Path) -> bool:
+    """Return False when a file is still being copied (size changes during a short pause)."""
+    try:
+        initial_size = path.stat().st_size
+    except OSError:
+        return False
+    time.sleep(FILE_STABILITY_DELAY_SECONDS)
+    try:
+        return path.stat().st_size == initial_size
+    except OSError:
+        return False
 
 
 def _slugify(value: str) -> str:
@@ -115,13 +142,7 @@ def _ingest_folder_files(
     fy: FinancialYear,
     user: User,
 ) -> int:
-    candidates = sorted(
-        p
-        for p in folder.iterdir()
-        if p.is_file()
-        and not p.name.startswith(".")
-        and p.suffix.lower() in ALLOWED_EXTENSIONS
-    )
+    candidates = _candidate_files(folder)
     if not candidates:
         return 0
 
@@ -131,6 +152,9 @@ def _ingest_folder_files(
     ingested = 0
 
     for src in candidates:
+        if not _is_stable_file(src):
+            logger.info("Skipping incomplete watch-folder file: %s", src.name)
+            continue
         ext = src.suffix.lower()
         stored_filename = f"{uuid4().hex}{ext}"
         dest = upload_dir / stored_filename
@@ -203,8 +227,6 @@ def scan_watch_folder_once(
         and not d.name.startswith(".")
         and d.name.lower() not in _RESERVED_FOLDERS
     )
-    if not subdirs:
-        return 0
 
     target_engine = db_engine or default_engine
     ingested = 0
@@ -235,7 +257,10 @@ def scan_watch_folder_once(
         for subdir in subdirs:
             client = resolve_client_for_folder(session, subdir.name)
             if client is None or client.id is None:
-                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_EXTENSIONS):
+                for src in _candidate_files(subdir):
+                    if not _is_stable_file(src):
+                        logger.info("Skipping incomplete watch-folder file: %s", src.name)
+                        continue
                     _record_failure(
                         session,
                         filename=f"{subdir.name}/{src.name}",
@@ -248,7 +273,10 @@ def scan_watch_folder_once(
 
             fy = _latest_fy_for_client(session, client.id)
             if fy is None or fy.id is None:
-                for src in sorted(p for p in subdir.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_EXTENSIONS):
+                for src in _candidate_files(subdir):
+                    if not _is_stable_file(src):
+                        logger.info("Skipping incomplete watch-folder file: %s", src.name)
+                        continue
                     _record_failure(
                         session,
                         filename=src.name,

@@ -50,6 +50,37 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   const [posOverrideReason, setPosOverrideReason] = useState('');
   const [confirmNoLineItems, setConfirmNoLineItems] = useState(false);
 
+  const LINE_ITEM_KEYS = [
+    'description',
+    'hsn_sac',
+    'quantity',
+    'unit_price',
+    'taxable_amount',
+    'gst_rate',
+    'line_total',
+  ];
+
+  function hasUnsavedChanges() {
+    if (!detail) return false;
+    const savedForm = toFormState(detail.invoice);
+    if (
+      EDITABLE_FIELDS.some(
+        (f) =>
+          String(form[f.key] ?? '') !== String(savedForm[f.key] ?? '')
+      )
+    ) {
+      return true;
+    }
+    const savedItems = toLineItemState(detail.line_items);
+    if (savedItems.length !== itemsForm.length) return true;
+    return savedItems.some((saved, idx) =>
+      LINE_ITEM_KEYS.some(
+        (key) =>
+          String(saved[key] ?? '') !== String(itemsForm[idx][key] ?? '')
+      )
+    );
+  }
+
   async function loadDetail() {
     setLoading(true);
     setError('');
@@ -176,6 +207,13 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   }
 
   async function handleDecision(action) {
+    if (action === 'approve' && hasUnsavedChanges()) {
+      setNotice('');
+      setError(
+        'You have unsaved changes. Click "Save & Re-validate" (or save line items) before approving.'
+      );
+      return;
+    }
     const verb = action === 'approve' ? 'Approve' : 'Reject';
     if (!window.confirm(`${verb} this invoice?`)) return;
     setBusy(true);
@@ -225,6 +263,7 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   const failedRules = rules.filter((r) => !r.passed);
   const hasPosWarning = failedRules.some((r) => r.rule_code === 'POS_MISMATCH');
   const needsNoItemsConfirm = lineItems.length === 0;
+  const unsavedChanges = hasUnsavedChanges();
   const isPdf = doc.mime_type === 'application/pdf';
   const isReviewed = doc.status === 'approved' || doc.status === 'rejected';
 
@@ -273,6 +312,11 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-ok">{notice}</div>}
+      {!isReviewed && unsavedChanges && (
+        <div className="alert alert-warn">
+          You have unsaved changes. Save and re-validate before approving this invoice.
+        </div>
+      )}
 
       {!isReviewed && (hasPosWarning || needsNoItemsConfirm) && (
         <div className="alert alert-warn" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

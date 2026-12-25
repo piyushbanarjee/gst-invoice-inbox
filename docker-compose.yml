@@ -16,11 +16,13 @@ services:
       WATCH_FOLDER_INTERVAL_SECONDS: ${WATCH_FOLDER_INTERVAL_SECONDS:-5}
       WATCH_FOLDER_CLIENT_ID: ${WATCH_FOLDER_CLIENT_ID:-}
       WATCH_FOLDER_FY_ID: ${WATCH_FOLDER_FY_ID:-}
+      WATCH_FOLDER_USER_EMAIL: ${WATCH_FOLDER_USER_EMAIL:-}
     ports:
       - "8000:8000"
     volumes:
       - gst_data:/data
       - ./sample_data:/sample_data:ro
+      - ./watch_inbox:/data/watch_inbox
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s

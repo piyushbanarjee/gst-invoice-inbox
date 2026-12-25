@@ -16,6 +16,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from app.core.security import (
@@ -31,6 +32,7 @@ from app.models.entities import (
     FinancialYear,
     Invoice,
     User,
+    UserRole,
     ValidationResult,
     ValidationSeverity,
 )
@@ -279,7 +281,15 @@ def list_failed_ingestions(
     )
     if client_id is not None:
         require_client_access(client_id, current_user, session)
-        stmt = stmt.where(FailedIngestion.client_id == client_id)
+        if current_user.role == UserRole.ADMIN:
+            stmt = stmt.where(
+                or_(
+                    FailedIngestion.client_id == client_id,
+                    FailedIngestion.client_id.is_(None),
+                )
+            )
+        else:
+            stmt = stmt.where(FailedIngestion.client_id == client_id)
     else:
         accessible_ids = get_accessible_client_ids(current_user, session)
         if accessible_ids is not None:
