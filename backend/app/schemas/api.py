@@ -143,6 +143,18 @@ class BulkUploadResponse(BaseModel):
     failed: list[BulkUploadFailure]
 
 
+class FailedIngestionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_id: Optional[int] = None
+    financial_year_id: Optional[int] = None
+    filename: str
+    source: str
+    error_message: str
+    created_at: datetime
+
+
 class AuditLogRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -29,6 +29,7 @@ export default function App() {
 
   const [summary, setSummary] = useState(null);
   const [documents, setDocuments] = useState([]);
+  const [failedIngestions, setFailedIngestions] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
 
   const [uploading, setUploading] = useState(false);
@@ -95,12 +96,14 @@ export default function App() {
     try {
       const qs = `client_id=${clientId}&financial_year_id=${fyId}`;
       const docQs = statusFilter ? `${qs}&status=${statusFilter}` : qs;
-      const [sumData, docData] = await Promise.all([
+      const [sumData, docData, failedData] = await Promise.all([
         apiJson(`/api/dashboard/summary?${qs}`),
         apiJson(`/api/documents?${docQs}`),
+        apiJson(`/api/documents/failed?client_id=${clientId}`),
       ]);
       setSummary(sumData);
       setDocuments(docData);
+      setFailedIngestions(failedData);
     } catch (err) {
       setBanner({ type: 'error', text: err.message });
     }
@@ -491,6 +494,41 @@ export default function App() {
                 </table>
               )}
             </div>
+
+            {failedIngestions.length > 0 && (
+              <div className="card" style={{ marginTop: 16 }}>
+                <div className="toolbar">
+                  <h3 style={{ margin: 0, color: 'var(--danger)' }}>
+                    Failed Ingestions ({failedIngestions.length})
+                  </h3>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Files that failed OCR, file-type checks, or watched-folder ingestion
+                  </span>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Filename</th>
+                      <th>Source</th>
+                      <th>Error</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {failedIngestions.map((f) => (
+                      <tr key={f.id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {new Date(f.created_at).toLocaleString()}
+                        </td>
+                        <td>{f.filename}</td>
+                        <td className="muted">{f.source}</td>
+                        <td style={{ color: 'var(--danger)' }}>{f.error_message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </main>

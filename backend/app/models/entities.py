@@ -161,3 +161,13 @@ class AuditLog(SQLModel, table=True):
     old_value: Optional[str] = Field(default=None)
     new_value: Optional[str] = Field(default=None)
     timestamp: datetime = Field(default_factory=utcnow, index=True)
+
+
+class FailedIngestion(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    client_id: Optional[int] = Field(default=None, foreign_key="client.id", index=True)
+    financial_year_id: Optional[int] = Field(default=None, foreign_key="financialyear.id")
+    filename: str = Field(max_length=255)
+    source: str = Field(default="watcher", max_length=32)
+    error_message: str
+    created_at: datetime = Field(default_factory=utcnow, index=True)

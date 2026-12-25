@@ -25,13 +25,19 @@ from app.db.session import get_session
 from app.models.entities import (
     Document,
     DocumentStatus,
+    FailedIngestion,
     FinancialYear,
     Invoice,
     User,
     ValidationResult,
     ValidationSeverity,
 )
-from app.schemas.api import BulkUploadFailure, BulkUploadResponse, DocumentListItem
+from app.schemas.api import (
+    BulkUploadFailure,
+    BulkUploadResponse,
+    DocumentListItem,
+    FailedIngestionRead,
+)
 from app.schemas.invoice import (
     DocumentRead,
     DocumentUploadResponse,
@@ -91,7 +97,18 @@ async def _ingest_single_file(
             detail=f"File '{original_name}' exceeds maximum size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
         )
     if not content.startswith(MAGIC_PREFIXES[ext]):
-        raise HTTPException(status_code=400, detail=f"File '{original_name}' does not match its declared file type.")
+        err_msg = f"File '{original_name}' does not match its declared file type."
+        session.add(
+            FailedIngestion(
+                client_id=client_id,
+                financial_year_id=financial_year_id,
+                filename=original_name,
+                source="upload",
+                error_message=err_msg,
+            )
+        )
+        session.commit()
+        raise HTTPException(status_code=400, detail=err_msg)
 
     upload_dir = get_upload_dir()
     stored_filename = f"{uuid4().hex}{ext}"
@@ -121,6 +138,16 @@ async def _ingest_single_file(
         session.rollback()
         if dest_path.exists():
             dest_path.unlink()
+        session.add(
+            FailedIngestion(
+                client_id=client_id,
+                financial_year_id=financial_year_id,
+                filename=original_name,
+                source="upload",
+                error_message=str(exc)[:1000],
+            )
+        )
+        session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
@@ -233,6 +260,29 @@ def list_documents(
             )
         )
     return items
+
+
+@router.get("/failed", response_model=list[FailedIngestionRead])
+def list_failed_ingestions(
+    client_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> list[FailedIngestionRead]:
+    stmt = select(FailedIngestion).order_by(
+        FailedIngestion.created_at.desc(), FailedIngestion.id.desc()
+    )
+    if client_id is not None:
+        require_client_access(client_id, current_user, session)
+        stmt = stmt.where(FailedIngestion.client_id == client_id)
+    else:
+        accessible_ids = get_accessible_client_ids(current_user, session)
+        if accessible_ids is not None:
+            if not accessible_ids:
+                return []
+            stmt = stmt.where(FailedIngestion.client_id.in_(accessible_ids))  # type: ignore[union-attr]
+    rows = session.exec(stmt.limit(limit)).all()
+    return [FailedIngestionRead.model_validate(r) for r in rows]
 
 
 @router.get("/{document_id}/file")
