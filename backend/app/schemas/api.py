@@ -208,6 +208,11 @@ class InvoiceUpdateRequest(BaseModel):
         return value
 
 
+class InvoiceApproveRequest(BaseModel):
+    pos_override_reason: Optional[str] = None
+    confirm_no_line_items: bool = False
+
+
 class InvoiceDetailResponse(BaseModel):
     invoice: InvoiceRead
     document: DocumentRead

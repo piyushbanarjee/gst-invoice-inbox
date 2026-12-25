@@ -2,7 +2,7 @@
 
 - **Dataset:** 150 synthetic GST invoices (100 PDFs + 50 tilted/noisy PNGs)
 - **Pipeline mode:** Deterministic regex/layout parser + PyMuPDF / Tesseract OCR (no LLM)
-- **Runtime:** 101.81s
+- **Runtime:** 47.21s
 
 ## Field-Level Extraction Accuracy
 
@@ -24,7 +24,7 @@
 ## Planted-Error Detection Rate
 
 - **Overall detection:** 40/40 (100.0%)
-- **Clean invoices with false-positive error flags:** 10/110
+- **Clean invoices with false-positive error flags:** 10/110 (`{'GRAND_TOTAL': 1, 'GSTIN_CHECKSUM': 8, 'GSTIN_FORMAT': 8, 'LINE_TO_HEADER_TAX': 1}`)
 
 | Planted Error | Detected | Expected | Rate |
 | --- | ---: | ---: | ---: |

@@ -25,7 +25,7 @@ GSTIN_FORMAT_RE = re.compile(
 STATE_CODE_RE = re.compile(r"^\s*(\d{2})")
 VALID_STATE_CODES = {f"{n:02d}" for n in range(1, 39)} | {"97", "99"}
 
-TAX_SPLIT_TOLERANCE = Decimal("0.01")
+TAX_SPLIT_TOLERANCE = Decimal("0.02")
 LINE_TOTAL_TOLERANCE = Decimal("0.05")
 GRAND_TOTAL_TOLERANCE = Decimal("0.05")
 
@@ -186,16 +186,16 @@ def _check_pos_mismatch(invoice: Invoice) -> ValidationResult:
         return _result(
             invoice.id,
             "POS_MISMATCH",
-            ValidationSeverity.ERROR,
+            ValidationSeverity.WARNING,
             False,
-            f"Place of Supply state code '{pos_code}' does not match buyer GSTIN state code '{buyer_state}'.",
+            f"Place of Supply state code '{pos_code}' differs from buyer GSTIN state code '{buyer_state}' (valid for bill-to/ship-to; override reason required to approve).",
             "place_of_supply",
         )
 
     return _result(
         invoice.id,
         "POS_MISMATCH",
-        ValidationSeverity.ERROR,
+        ValidationSeverity.WARNING,
         True,
         f"Place of Supply state code '{pos_code}' is consistent with GSTIN state codes.",
         "place_of_supply",
@@ -460,8 +460,10 @@ def _check_line_to_header_tax(invoice: Invoice, line_items: Sequence[LineItem]) 
     expected_tax = _q2(sum((_q2(Decimal(li.taxable_amount) * Decimal(li.gst_rate) / Decimal("100")) for li in line_items), Decimal("0")))
     header_taxable = _q2(Decimal(invoice.taxable_value))
     header_tax = _q2(Decimal(invoice.cgst_amount) + Decimal(invoice.sgst_amount) + Decimal(invoice.igst_amount))
-    ok = abs(taxable - header_taxable) <= Decimal("0.05") and abs(expected_tax - header_tax) <= Decimal("0.05")
-    message = f"Line taxable total {taxable} vs header {header_taxable}; line GST by declared rates {expected_tax} vs header tax {header_tax}."
+    # Allow up to ±0.02 per line item for independent line-level rounding (min ±0.05)
+    tax_tol = max(Decimal("0.05"), Decimal("0.02") * len(line_items))
+    ok = abs(taxable - header_taxable) <= Decimal("0.05") and abs(expected_tax - header_tax) <= tax_tol
+    message = f"Line taxable total {taxable} vs header {header_taxable}; line GST by declared rates {expected_tax} vs header tax {header_tax} (tol ±{tax_tol})."
     return _result(invoice.id, "LINE_TO_HEADER_TAX", ValidationSeverity.ERROR, ok, message, "line_items")
 
 

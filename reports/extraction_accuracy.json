@@ -1,6 +1,6 @@
 {
   "total_invoices": 150,
-  "elapsed_seconds": 101.81,
+  "elapsed_seconds": 47.21,
   "field_accuracy": {
     "pdf": {
       "count": 100,
@@ -233,7 +233,13 @@
   },
   "clean_invoices": {
     "total": 110,
-    "false_positive_error_flags": 10
+    "false_positive_error_flags": 10,
+    "false_positives_by_rule": {
+      "GRAND_TOTAL": 1,
+      "GSTIN_CHECKSUM": 8,
+      "GSTIN_FORMAT": 8,
+      "LINE_TO_HEADER_TAX": 1
+    }
   },
   "ocr_failure_count": 15,
   "ocr_failure_samples": [

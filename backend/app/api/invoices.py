@@ -2,7 +2,7 @@ from decimal import Decimal
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlmodel import Session, delete, select
 
 from app.core.security import (
@@ -24,6 +24,7 @@ from app.models.entities import (
 )
 from app.schemas.api import (
     AuditLogRead,
+    InvoiceApproveRequest,
     InvoiceDetailResponse,
     InvoiceUpdateRequest,
 )
@@ -331,18 +332,26 @@ def _transition_review_status(
 @router.post("/invoices/{invoice_id}/approve", response_model=InvoiceDetailResponse)
 def approve_invoice(
     invoice_id: int,
+    payload: Optional[InvoiceApproveRequest] = Body(default=None),
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> InvoiceDetailResponse:
     invoice = _get_invoice_with_access(invoice_id, current_user, session)
+    if not (invoice.supplier_name or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot approve invoice: supplier_name is missing or blank.",
+        )
+
     failed_rules = session.exec(
         select(ValidationResult).where(
             ValidationResult.invoice_id == invoice.id,
             ValidationResult.passed == False,  # noqa: E712
-            ValidationResult.severity == ValidationSeverity.ERROR,
         )
     ).all()
-    failed_codes = sorted({vr.rule_code for vr in failed_rules})
+    failed_codes = sorted(
+        {vr.rule_code for vr in failed_rules if vr.severity == ValidationSeverity.ERROR}
+    )
     if invoice.is_duplicate and "DUPLICATE_INVOICE" not in failed_codes:
         failed_codes.append("DUPLICATE_INVOICE")
     if failed_codes:
@@ -354,6 +363,58 @@ def approve_invoice(
                 + "."
             ),
         )
+
+    pos_warning = next(
+        (vr for vr in failed_rules if vr.rule_code == "POS_MISMATCH"), None
+    )
+    pos_reason = (payload.pos_override_reason or "").strip() if payload else ""
+    if pos_warning is not None and not pos_reason:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "POS_MISMATCH warning requires a non-empty override reason "
+                "(pos_override_reason) to approve bill-to/ship-to invoices."
+            ),
+        )
+
+    line_item_count = len(
+        session.exec(select(LineItem.id).where(LineItem.invoice_id == invoice.id)).all()
+    )
+    confirm_no_items = bool(payload.confirm_no_line_items) if payload else False
+    if line_item_count == 0 and not confirm_no_items:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Invoice has 0 line items. Explicit confirmation "
+                "(confirm_no_line_items=true) is required before approving."
+            ),
+        )
+
+    if pos_warning is not None:
+        session.add(
+            AuditLog(
+                client_id=invoice.client_id,
+                invoice_id=invoice.id,
+                user_id=current_user.id,
+                action="pos_override",
+                field_name="place_of_supply",
+                old_value=invoice.place_of_supply,
+                new_value=pos_reason,
+            )
+        )
+    if line_item_count == 0 and confirm_no_items:
+        session.add(
+            AuditLog(
+                client_id=invoice.client_id,
+                invoice_id=invoice.id,
+                user_id=current_user.id,
+                action="no_line_items_confirmed",
+                field_name="line_items",
+                old_value="0",
+                new_value="confirmed",
+            )
+        )
+
     return _transition_review_status(
         invoice_id=invoice_id,
         target_status=DocumentStatus.APPROVED,

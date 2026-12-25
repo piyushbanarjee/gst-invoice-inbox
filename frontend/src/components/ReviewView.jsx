@@ -47,6 +47,8 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [posOverrideReason, setPosOverrideReason] = useState('');
+  const [confirmNoLineItems, setConfirmNoLineItems] = useState(false);
 
   async function loadDetail() {
     setLoading(true);
@@ -180,10 +182,17 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
     setError('');
     setNotice('');
     try {
-      const updated = await apiJson(`/api/invoices/${invoiceId}/${action}`, {
-        method: 'POST',
-      });
+      const options = { method: 'POST' };
+      if (action === 'approve') {
+        options.body = JSON.stringify({
+          pos_override_reason: posOverrideReason.trim() || null,
+          confirm_no_line_items: confirmNoLineItems,
+        });
+      }
+      const updated = await apiJson(`/api/invoices/${invoiceId}/${action}`, options);
       setDetail(updated);
+      setPosOverrideReason('');
+      setConfirmNoLineItems(false);
       setNotice(`Invoice marked as ${updated.document.status}.`);
       onChanged?.();
     } catch (err) {
@@ -214,6 +223,8 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
 
   const { invoice, document: doc, line_items: lineItems, validation_results: rules, audit_logs: logs } = detail;
   const failedRules = rules.filter((r) => !r.passed);
+  const hasPosWarning = failedRules.some((r) => r.rule_code === 'POS_MISMATCH');
+  const needsNoItemsConfirm = lineItems.length === 0;
   const isPdf = doc.mime_type === 'application/pdf';
   const isReviewed = doc.status === 'approved' || doc.status === 'rejected';
 
@@ -262,6 +273,33 @@ export default function ReviewView({ invoiceId, onBack, onChanged }) {
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-ok">{notice}</div>}
+
+      {!isReviewed && (hasPosWarning || needsNoItemsConfirm) && (
+        <div className="alert alert-warn" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {hasPosWarning && (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <strong>POS Mismatch Override Reason (required to approve):</strong>
+              <input
+                type="text"
+                placeholder="e.g. Valid bill-to / ship-to interstate delivery"
+                value={posOverrideReason}
+                onChange={(e) => setPosOverrideReason(e.target.value)}
+                style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid var(--warn-border)' }}
+              />
+            </label>
+          )}
+          {needsNoItemsConfirm && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={confirmNoLineItems}
+                onChange={(e) => setConfirmNoLineItems(e.target.checked)}
+              />
+              <span>I confirm this invoice intentionally has 0 line items.</span>
+            </label>
+          )}
+        </div>
+      )}
 
       <div className="split-pane">
         <div className="preview-box">

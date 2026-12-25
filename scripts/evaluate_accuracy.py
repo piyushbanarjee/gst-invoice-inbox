@@ -77,18 +77,9 @@ def _new_memory_session() -> tuple[Session, int, int, int]:
         password_hash="x",
         role=UserRole.ADMIN,
     )
-    client = Client(name="Eval Client", gstin="27AAECA1111A1Z5", state_code="27")
-    session.add_all([user, client])
-    session.flush()
-    fy = FinancialYear(
-        client_id=client.id,  # type: ignore[arg-type]
-        label="2026-27",
-        start_date=date(2026, 4, 1),
-        end_date=date(2027, 3, 31),
-    )
-    session.add(fy)
+    session.add(user)
     session.commit()
-    return session, client.id, fy.id, user.id  # type: ignore[return-value]
+    return session, 0, 0, user.id  # type: ignore[return-value]
 
 
 def _field_matches(field: str, extracted: Any, expected: dict[str, Any]) -> tuple[bool, Any, Any]:
@@ -124,6 +115,7 @@ def evaluate() -> dict[str, Any]:
     }
     clean_count = 0
     clean_false_positives = 0
+    fp_by_rule: dict[str, int] = {}
     ocr_failures: list[dict[str, Any]] = []
     missed_errors: list[dict[str, Any]] = []
 
@@ -237,17 +229,20 @@ def evaluate() -> dict[str, Any]:
                 for r in results
                 if not r.passed and r.severity.value == "error"
             }
+            failed_all_rules = {r.rule_code for r in results if not r.passed}
 
             planted = entry["planted_errors"]
             if not planted:
                 clean_count += 1
                 if failed_error_rules:
                     clean_false_positives += 1
+                    for code in failed_error_rules:
+                        fp_by_rule[code] = fp_by_rule.get(code, 0) + 1
             else:
                 for code in planted:
                     error_stats[code]["expected"] += 1
                     expected_rule = ERROR_TO_RULE[code]
-                    if expected_rule in failed_error_rules:
+                    if expected_rule in failed_all_rules:
                         error_stats[code]["detected"] += 1
                     else:
                         missed_errors.append(
@@ -255,7 +250,7 @@ def evaluate() -> dict[str, Any]:
                                 "file": entry["relative_path"],
                                 "planted_error": code,
                                 "expected_rule": expected_rule,
-                                "failed_rules": sorted(failed_error_rules),
+                                "failed_rules": sorted(failed_all_rules),
                             }
                         )
     finally:
@@ -302,6 +297,7 @@ def evaluate() -> dict[str, Any]:
         "clean_invoices": {
             "total": clean_count,
             "false_positive_error_flags": clean_false_positives,
+            "false_positives_by_rule": dict(sorted(fp_by_rule.items())),
         },
         "ocr_failure_count": len(ocr_failures),
         "ocr_failure_samples": ocr_failures[:15],
@@ -347,7 +343,12 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"- **Overall detection:** {ped['total_detected']}/{ped['total_expected']} "
             f"({ped['detection_rate_pct']:.1f}%)",
             f"- **Clean invoices with false-positive error flags:** "
-            f"{report['clean_invoices']['false_positive_error_flags']}/{report['clean_invoices']['total']}",
+            f"{report['clean_invoices']['false_positive_error_flags']}/{report['clean_invoices']['total']}"
+            + (
+                f" (`{report['clean_invoices']['false_positives_by_rule']}`)"
+                if report["clean_invoices"].get("false_positives_by_rule")
+                else ""
+            ),
             "",
             "| Planted Error | Detected | Expected | Rate |",
             "| --- | ---: | ---: | ---: |",

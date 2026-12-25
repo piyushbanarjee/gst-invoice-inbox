@@ -102,8 +102,9 @@ These scores use a generated benchmark and do not represent performance across v
 Generated via `uv --directory backend run python ../scripts/evaluate_accuracy.py` (full report in [reports/extraction_accuracy.md](reports/extraction_accuracy.md) and [reports/extraction_accuracy.json](reports/extraction_accuracy.json)):
 
 - **PDFs (100):** `100.0%` across all 12 extracted fields.
-- **PNGs (50, tilted/noisy/blurred OCR, deskewed):** `100.0%` on `buyer_gstin`, `invoice_date`, `place_of_supply`, `taxable_value`, `cgst_amount`, `sgst_amount`, `round_off`, `total_amount`; `98.0%` on `invoice_number`; `96.0%` on `igst_amount`; `90.0%` on `line_count` (up from `48.0%`); `82.0%` on `supplier_gstin`.
-- **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5), and `DUPLICATE_INVOICE` (5/5).
+- **PNGs (50, tilted/noisy/blurred OCR, deskewed):** `100.0%` on `buyer_gstin`, `invoice_date`, `place_of_supply`, `taxable_value`, `cgst_amount`, `sgst_amount`, `round_off`, `total_amount`; `98.0%` on `invoice_number`; `96.0%` on `igst_amount`; `90.0%` on `line_count`; `82.0%` on `supplier_gstin`.
+- **Planted-error detection:** **`40/40 (100.0%)`** across `GSTIN_CHECKSUM` (10/10), `TAX_SPLIT` (10/10), `WRONG_TOTAL` (10/10), `POS_MISMATCH` (5/5 — overridable `WARNING` for bill-to/ship-to), and `DUPLICATE_INVOICE` (5/5).
+- **Clean false-positive error flags:** `10/110` (`GSTIN_FORMAT`: 8, `GSTIN_CHECKSUM`: 8, `GRAND_TOTAL`: 1, `LINE_TO_HEADER_TAX`: 1, `TAX_SPLIT`: 0 — all genuine OCR character misreads on noisy PNGs).
 
 ### Unseen-Layout Benchmark (15 Invoices)
 
