@@ -1,9 +1,11 @@
 from collections import defaultdict
 import csv
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
 import logging
+import re
 import xml.etree.ElementTree as ET
 
 from sqlmodel import Session, select
@@ -284,6 +286,75 @@ def build_tally_xml(invoices: list[Invoice], client: Client) -> bytes:
 
     ET.indent(envelope, space="  ")
     return ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
+
+
+def validate_tally_xml(xml_bytes: bytes) -> list[str]:
+    """Validate Tally XML hierarchy, voucher dates, ledger names, and exact 0.00 balance."""
+    errors: list[str] = []
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        return [f"Malformed XML: {exc}"]
+
+    if root.tag != "ENVELOPE":
+        errors.append(f"Root tag must be 'ENVELOPE', got '{root.tag}'.")
+        return errors
+
+    header = root.find("HEADER")
+    if header is None or not (header.findtext("TALLYREQUEST") or "").strip():
+        errors.append("Missing required HEADER/TALLYREQUEST element.")
+
+    body = root.find("BODY")
+    import_data = body.find("IMPORTDATA") if body is not None else None
+    request_data = import_data.find("REQUESTDATA") if import_data is not None else None
+    if request_data is None:
+        errors.append("Missing required BODY/IMPORTDATA/REQUESTDATA element.")
+        return errors
+
+    for idx, ledger in enumerate(request_data.findall("./TALLYMESSAGE/LEDGER"), start=1):
+        if not (ledger.findtext("NAME") or "").strip():
+            errors.append(f"LEDGER #{idx} has empty NAME.")
+        if not (ledger.findtext("PARENT") or "").strip():
+            errors.append(f"LEDGER #{idx} has empty PARENT.")
+
+    for idx, voucher in enumerate(request_data.findall("./TALLYMESSAGE/VOUCHER"), start=1):
+        vch_date = (voucher.findtext("DATE") or "").strip()
+        if not re.fullmatch(r"\d{8}", vch_date):
+            errors.append(f"VOUCHER #{idx} DATE '{vch_date}' must match YYYYMMDD.")
+        else:
+            try:
+                datetime.strptime(vch_date, "%Y%m%d")
+            except ValueError:
+                errors.append(f"VOUCHER #{idx} DATE '{vch_date}' is not a valid calendar date.")
+
+        if not (voucher.findtext("PARTYLEDGERNAME") or "").strip():
+            errors.append(f"VOUCHER #{idx} has empty PARTYLEDGERNAME.")
+        if not (voucher.findtext("VOUCHERNUMBER") or "").strip():
+            errors.append(f"VOUCHER #{idx} has empty VOUCHERNUMBER.")
+
+        entries = voucher.findall("ALLLEDGERENTRIES.LIST")
+        if len(entries) < 2:
+            errors.append(f"VOUCHER #{idx} must contain at least 2 ledger entries.")
+            continue
+
+        net = ZERO
+        for e_idx, entry in enumerate(entries, start=1):
+            ledger_name = (entry.findtext("LEDGERNAME") or "").strip()
+            if not ledger_name:
+                errors.append(f"VOUCHER #{idx} entry #{e_idx} has empty LEDGERNAME.")
+            deemed = (entry.findtext("ISDEEMEDPOSITIVE") or "").strip()
+            if deemed not in {"Yes", "No"}:
+                errors.append(f"VOUCHER #{idx} entry #{e_idx} ISDEEMEDPOSITIVE must be Yes/No.")
+            raw_amt = (entry.findtext("AMOUNT") or "").strip()
+            try:
+                net = _q2(net + Decimal(raw_amt))
+            except InvalidOperation:
+                errors.append(f"VOUCHER #{idx} entry #{e_idx} has invalid AMOUNT '{raw_amt}'.")
+
+        if net != ZERO:
+            errors.append(f"VOUCHER #{idx} ledger entries do not balance (net={net:.2f}).")
+
+    return errors
 
 
 def build_monthly_register(
